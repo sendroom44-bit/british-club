@@ -132,6 +132,16 @@ async def get_user(user_id: int):
         )
 
 
+async def get_owned_perks(user_id: int) -> list[str]:
+    assert pool is not None
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            "SELECT DISTINCT product_code FROM star_purchases WHERE user_id=$1 ORDER BY product_code",
+            user_id,
+        )
+    return [STAR_PRODUCTS[row["product_code"]]["title"] for row in rows if row["product_code"] in STAR_PRODUCTS]
+
+
 async def start_handler(message: Message) -> None:
     await register_user(message)
     await message.answer(
@@ -160,12 +170,15 @@ async def profile_handler(message: Message) -> None:
         await message.answer("Сначала отправь /start.")
         return
     username = f"@{escape(user['username'])}" if user["username"] else "не указан"
+    perks = await get_owned_perks(message.from_user.id)
+    perks_text = ", ".join(escape(item) for item in perks) if perks else "пока нет"
     await message.answer(
         "👤 <b>Профиль BRITISH CLUB</b>\n"
         f"Имя: {escape(user['display_name'])}\n"
         f"Username: {username}\n"
         f"Telegram ID: <code>{user['telegram_id']}</code>\n"
-        f"Баланс: <b>{user['balance']:,} BC</b>".replace(",", " ")
+        f"Баланс: <b>{user['balance']:,} BC</b>\n"
+        f"Покупки ⭐: {perks_text}".replace(",", " ")
     )
 
 
@@ -523,10 +536,13 @@ async def callback_router(callback: CallbackQuery) -> None:
     elif callback.data == "profile":
         user = await get_user(callback.from_user.id)
         if user:
+            perks = await get_owned_perks(callback.from_user.id)
+            perks_text = ", ".join(escape(item) for item in perks) if perks else "пока нет"
             await callback.message.answer(
                 f"👤 {escape(user['display_name'])}\n"
                 f"ID: <code>{user['telegram_id']}</code>\n"
-                f"Баланс: <b>{user['balance']:,} BC</b>".replace(",", " ")
+                f"Баланс: <b>{user['balance']:,} BC</b>\n"
+                f"Покупки ⭐: {perks_text}".replace(",", " ")
             )
         await callback.answer()
 
