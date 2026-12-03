@@ -52,6 +52,16 @@ STAR_PRODUCTS = {
     "royal_theme": {"title": "Королевский титул", "description": "Особый титул в профиле BRITISH CLUB.", "stars": 75},
 }
 
+# BC packages: larger packs provide a better exchange rate.
+BC_PACKAGES = {
+    "bc_10k": {"bc": 10_000, "stars": 25},
+    "bc_25k": {"bc": 25_000, "stars": 50},
+    "bc_60k": {"bc": 60_000, "stars": 100},
+    "bc_150k": {"bc": 150_000, "stars": 200},
+    "bc_400k": {"bc": 400_000, "stars": 500},
+}
+CURRENT_SHOP_TERMS_VERSION = 2
+
 
 async def init_db() -> None:
     global pool
@@ -85,6 +95,7 @@ async def init_db() -> None:
             )
         """)
         await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS star_terms_accepted_at TIMESTAMPTZ")
+        await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS star_terms_version INTEGER NOT NULL DEFAULT 0")
         await conn.execute("""CREATE TABLE IF NOT EXISTS mines_games (game_id TEXT PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES users(telegram_id), chat_id BIGINT NOT NULL, message_id BIGINT, mines INTEGER[] NOT NULL, status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','won','lost')), created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())""")
         await conn.execute("ALTER TABLE users DROP COLUMN IF EXISTS game_points")
         await conn.execute("""
@@ -94,6 +105,18 @@ async def init_db() -> None:
                 product_code TEXT NOT NULL,
                 telegram_charge_id TEXT UNIQUE NOT NULL,
                 total_amount INTEGER NOT NULL,
+                currency TEXT NOT NULL DEFAULT 'XTR',
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        """)
+        await conn.execute("""
+            CREATE TABLE IF NOT EXISTS bc_topups (
+                id BIGSERIAL PRIMARY KEY,
+                user_id BIGINT NOT NULL REFERENCES users(telegram_id),
+                package_code TEXT NOT NULL,
+                bc_amount BIGINT NOT NULL,
+                stars_amount INTEGER NOT NULL,
+                telegram_charge_id TEXT UNIQUE NOT NULL,
                 currency TEXT NOT NULL DEFAULT 'XTR',
                 created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
             )
@@ -158,7 +181,7 @@ async def terms_handler(message: Message) -> None:
         "2. Stars списываются с аккаунта покупателя, а платёж получает бот.\\n"
         "3. Товары — декоративные отметки внутри профиля BRITISH CLUB; "
         "они не обмениваются на деньги или British Checks.\\n"
-        "4. British Checks не продаются за Stars и не используются для ставок.\\n"
+        "4. British Checks можно пополнять за Stars и тратить на цифровые возможности и товары внутри BRITISH CLUB. BC не выводятся в деньги и не используются для ставок.\\n"
         "5. По вопросам оплаты и возврата напиши разработчику через /paysupport.\\n"
         "6. Покупка становится доступна после подтверждения оплаты Telegram."
     )
@@ -219,6 +242,7 @@ def star_shop_keyboard() -> InlineKeyboardMarkup:
             text=f"⭐ {product['title']} — {product['stars']} Stars",
             callback_data=f"star_buy:{code}",
         )])
+    rows.append([InlineKeyboardButton(text="💷 Пополнить BC", callback_data="bc_shop")])
     rows.append([InlineKeyboardButton(text="⬅️ Главное меню", callback_data="home")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -246,34 +270,52 @@ async def send_star_invoice(callback: CallbackQuery) -> None:
 
 async def pre_checkout_handler(query: PreCheckoutQuery) -> None:
     parts = query.invoice_payload.split(":")
-    if len(parts) != 3 or parts[0] != "british_club":
+    if len(parts) != 3 or parts[0] not in {"british_club", "british_club_bc"}:
         await query.answer(ok=False, error_message="Некорректный заказ.")
         return
-    code = parts[1]
+    kind, code = parts[0], parts[1]
     try:
         owner_id = int(parts[2])
     except ValueError:
         await query.answer(ok=False, error_message="Некорректный заказ.")
         return
-    product = STAR_PRODUCTS.get(code)
-    if owner_id != query.from_user.id or product is None:
+    if owner_id != query.from_user.id:
         await query.answer(ok=False, error_message="Этот счёт не предназначен для вашего аккаунта.")
         return
-    if query.currency != "XTR" or query.total_amount != product["stars"]:
+
+    if kind == "british_club_bc":
+        package = BC_PACKAGES.get(code)
+        if package is None or query.currency != "XTR" or query.total_amount != package["stars"]:
+            await query.answer(ok=False, error_message="Сумма счёта не совпадает.")
+            return
+        assert pool is not None
+        async with pool.acquire() as conn:
+            accepted = await conn.fetchval(
+                "SELECT star_terms_version >= $2 FROM users WHERE telegram_id=$1",
+                query.from_user.id, CURRENT_SHOP_TERMS_VERSION,
+            )
+        if not accepted:
+            await query.answer(ok=False, error_message="Сначала прими обновлённые условия магазина.")
+            return
+        await query.answer(ok=True)
+        return
+
+    product = STAR_PRODUCTS.get(code)
+    if product is None or query.currency != "XTR" or query.total_amount != product["stars"]:
         await query.answer(ok=False, error_message="Сумма счёта не совпадает.")
         return
     assert pool is not None
     async with pool.acquire() as conn:
         accepted = await conn.fetchval(
-            "SELECT star_terms_accepted_at IS NOT NULL FROM users WHERE telegram_id=$1",
-            query.from_user.id,
+            "SELECT star_terms_version >= $2 FROM users WHERE telegram_id=$1",
+            query.from_user.id, CURRENT_SHOP_TERMS_VERSION,
         )
         already_owned = await conn.fetchval(
             "SELECT 1 FROM star_purchases WHERE user_id=$1 AND product_code=$2",
             query.from_user.id, code,
         )
     if not accepted:
-        await query.answer(ok=False, error_message="Сначала прими условия магазина.")
+        await query.answer(ok=False, error_message="Сначала прими обновлённые условия магазина.")
         return
     if already_owned:
         await query.answer(ok=False, error_message="Этот товар у тебя уже есть.")
@@ -281,12 +323,34 @@ async def pre_checkout_handler(query: PreCheckoutQuery) -> None:
     await query.answer(ok=True)
 
 
+async def send_bc_invoice(callback: CallbackQuery) -> None:
+    if callback.from_user is None or callback.message is None:
+        await callback.answer()
+        return
+    code = (callback.data or "").split(":", 1)[1]
+    package = BC_PACKAGES.get(code)
+    if package is None:
+        await callback.answer("Пакет не найден.", show_alert=True)
+        return
+    bc_label = f"{package['bc']:,} BC".replace(",", " ")
+    await callback.bot.send_invoice(
+        chat_id=callback.from_user.id,
+        title=f"{package['bc']:,} British Checks".replace(",", " "),
+        description="Пополнение внутреннего баланса BRITISH CLUB.",
+        payload=f"british_club_bc:{code}:{callback.from_user.id}",
+        provider_token="",
+        currency="XTR",
+        prices=[LabeledPrice(label=bc_label, amount=package["stars"])],
+    )
+    await callback.answer("Счёт на пополнение отправлен.")
+
+
 async def successful_payment_handler(message: Message) -> None:
     payment = message.successful_payment
     if payment is None or message.from_user is None:
         return
     parts = payment.invoice_payload.split(":")
-    if len(parts) != 3 or parts[0] != "british_club":
+    if len(parts) != 3 or parts[0] not in {"british_club", "british_club_bc"}:
         return
     try:
         invoice_user_id = int(parts[2])
@@ -296,6 +360,39 @@ async def successful_payment_handler(message: Message) -> None:
         log.error("Successful payment user does not match invoice owner")
         return
     code = parts[1]
+    if parts[0] == "british_club_bc":
+        package = BC_PACKAGES.get(code)
+        if package is None or payment.currency != "XTR" or payment.total_amount != package["stars"]:
+            log.error("Unexpected BC top-up payment payload or amount")
+            return
+        assert pool is not None
+        async with pool.acquire() as conn:
+            async with conn.transaction():
+                inserted = await conn.fetchval("""
+                    INSERT INTO bc_topups
+                        (user_id, package_code, bc_amount, stars_amount, telegram_charge_id, currency)
+                    VALUES ($1, $2, $3, $4, $5, $6)
+                    ON CONFLICT (telegram_charge_id) DO NOTHING
+                    RETURNING id
+                """, message.from_user.id, code, package["bc"], payment.total_amount,
+                     payment.telegram_payment_charge_id, payment.currency)
+                if inserted:
+                    await conn.execute(
+                        "UPDATE users SET balance = balance + $1 WHERE telegram_id=$2",
+                        package["bc"], message.from_user.id,
+                    )
+                    await conn.execute(
+                        "INSERT INTO wallet_transactions (user_id, amount, reason) VALUES ($1, $2, $3)",
+                        message.from_user.id, package["bc"], f"Покупка BC за {payment.total_amount} Stars",
+                    )
+        if inserted:
+            await message.answer(
+                f"✅ Оплата подтверждена! На баланс зачислено <b>{package['bc']:,} BC</b>.\n"
+                "Пополнение сохранено в истории операций.".replace(",", " ")
+            )
+        else:
+            await message.answer("Этот платёж уже был учтён.")
+        return
     product = STAR_PRODUCTS.get(code)
     if product is None or payment.currency != "XTR" or payment.total_amount != product["stars"]:
         log.error("Unexpected successful payment payload or amount")
@@ -468,7 +565,7 @@ async def callback_router(callback: CallbackQuery) -> None:
             "📜 <b>Условия магазина BRITISH CLUB</b>\\n"
             "Цифровые товары оплачиваются только Telegram Stars. Stars списываются с покупателя, "
             "платёж получает бот. Товары дают декоративные отметки в профиле, не имеют денежной "
-            "стоимости и не обмениваются на BC. British Checks не продаются за Stars и не используются "
+            "стоимости и не обмениваются на BC. BC можно пополнять за Stars и тратить на цифровые покупки внутри клуба; BC не выводятся в деньги и не используются "
             "для ставок. Вопросы оплаты и возврата: /paysupport."
         )
         await callback.answer()
@@ -476,8 +573,8 @@ async def callback_router(callback: CallbackQuery) -> None:
         assert pool is not None
         async with pool.acquire() as conn:
             accepted = await conn.fetchval(
-                "SELECT star_terms_accepted_at IS NOT NULL FROM users WHERE telegram_id=$1",
-                callback.from_user.id,
+                "SELECT star_terms_version >= $2 FROM users WHERE telegram_id=$1",
+                callback.from_user.id, CURRENT_SHOP_TERMS_VERSION,
             )
         if accepted:
             await callback.message.answer(
@@ -494,14 +591,27 @@ async def callback_router(callback: CallbackQuery) -> None:
         assert pool is not None
         async with pool.acquire() as conn:
             await conn.execute(
-                "UPDATE users SET star_terms_accepted_at=NOW() WHERE telegram_id=$1",
-                callback.from_user.id,
+                "UPDATE users SET star_terms_accepted_at=NOW(), star_terms_version=$2 WHERE telegram_id=$1",
+                callback.from_user.id, CURRENT_SHOP_TERMS_VERSION,
             )
         await callback.message.answer(
             "⭐ <b>Магазин BRITISH CLUB</b>\\nВыбери цифровое украшение профиля:",
             reply_markup=star_shop_keyboard(),
         )
         await callback.answer("Условия приняты.")
+    elif data == "bc_shop":
+        rows = [[InlineKeyboardButton(
+            text=f"💷 {package['bc']:,} BC — ⭐ {package['stars']} Stars".replace(",", " "),
+            callback_data=f"bc_buy:{code}",
+        )] for code, package in BC_PACKAGES.items()]
+        rows.append([InlineKeyboardButton(text="⬅️ Назад в магазин", callback_data="star_shop")])
+        await callback.message.answer(
+            "💷 <b>Пополнение British Checks</b>\\nВыбери пакет. В крупных пакетах курс выгоднее:",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+        )
+        await callback.answer()
+    elif data.startswith("bc_buy:"):
+        await send_bc_invoice(callback)
     elif data.startswith("star_buy:"):
         await send_star_invoice(callback)
     elif data == "games":
@@ -702,7 +812,7 @@ def main() -> None:
     dp.message.register(terms_handler, Command("terms"))
     dp.callback_query.register(support_callback, F.data == "support")
     dp.callback_query.register(admin_reply_callback, F.data.startswith("reply:"))
-    dp.callback_query.register(callback_router, F.data.in_({"balance", "profile", "games", "game_quiz", "quiz_right", "quiz_wrong", "game_rps", "home", "admin_users", "admin_credit_users", "admin_stats", "star_shop", "star_terms_accept", "terms", "mines_start"}) | F.data.startswith("mine:") | F.data.startswith("star_buy:") | F.data.startswith("rps_") | F.data.startswith("pick_user:") | F.data.startswith("credit_amount:"))
+    dp.callback_query.register(callback_router, F.data.in_({"balance", "profile", "games", "game_quiz", "quiz_right", "quiz_wrong", "game_rps", "home", "admin_users", "admin_credit_users", "admin_stats", "star_shop", "star_terms_accept", "terms", "mines_start"}) | F.data.startswith("mine:") | F.data.startswith("star_buy:") | F.data.startswith("bc_buy:") | F.data.startswith("rps_") | F.data.startswith("pick_user:") | F.data.startswith("credit_amount:"))
     dp.message.register(successful_payment_handler, F.successful_payment)
     dp.pre_checkout_query.register(pre_checkout_handler)
     dp.message.register(text_router, F.text)
