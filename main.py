@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import os
+import secrets
 import hmac
 from html import escape
 from aiohttp import web
@@ -25,6 +26,7 @@ log = logging.getLogger("british-club")
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
+WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip() or secrets.token_urlsafe(32)
 ADMIN_IDS = {
     int(value.strip())
     for value in os.getenv("ADMIN_IDS", "").split(",")
@@ -283,6 +285,13 @@ async def successful_payment_handler(message: Message) -> None:
     parts = payment.invoice_payload.split(":")
     if len(parts) != 3 or parts[0] != "british_club":
         return
+    try:
+        invoice_user_id = int(parts[2])
+    except ValueError:
+        return
+    if invoice_user_id != message.from_user.id:
+        log.error("Successful payment user does not match invoice owner")
+        return
     code = parts[1]
     product = STAR_PRODUCTS.get(code)
     if product is None or payment.currency != "XTR" or payment.total_amount != product["stars"]:
@@ -388,7 +397,7 @@ async def text_router(message: Message) -> None:
         return
 
     if sender_id in ADMIN_IDS:
-        await message.answer("Админ-команды: /admin и /credit USER_ID AMOUNT")
+        await message.answer("Для управления используй кнопку «Админ-панель» в меню.")
     else:
         await message.answer("Используй кнопки меню или команду /start.")
 
@@ -502,8 +511,8 @@ async def callback_router(callback: CallbackQuery) -> None:
         await callback.answer()
     elif data == "game_quiz":
         keyboard = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="Лондон", callback_data="quiz_wrong"),
-             InlineKeyboardButton(text="Эдинбург", callback_data="quiz_right")],
+            [InlineKeyboardButton(text="Лондон", callback_data="quiz_right"),
+             InlineKeyboardButton(text="Эдинбург", callback_data="quiz_wrong")],
             [InlineKeyboardButton(text="Манчестер", callback_data="quiz_wrong")],
         ])
         await callback.message.answer("🧠 Столица Великобритании?", reply_markup=keyboard)
@@ -630,7 +639,7 @@ async def callback_router(callback: CallbackQuery) -> None:
 
 
 async def telegram_webhook(request: web.Request) -> web.Response:
-    secret = os.getenv("WEBHOOK_SECRET", "")
+    secret = WEBHOOK_SECRET
     supplied = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
     if not secret or not hmac.compare_digest(secret, supplied):
         raise web.HTTPUnauthorized()
@@ -653,7 +662,7 @@ async def health_handler(request: web.Request) -> web.Response:
 async def on_startup(app: web.Application) -> None:
     bot: Bot = app["bot"]
     base_url = os.getenv("RENDER_EXTERNAL_URL", "").rstrip("/")
-    secret = os.getenv("WEBHOOK_SECRET", "")
+    secret = WEBHOOK_SECRET
     if not base_url or not secret:
         raise RuntimeError("RENDER_EXTERNAL_URL or WEBHOOK_SECRET is missing")
     await bot.set_webhook(
@@ -701,9 +710,6 @@ async def main() -> None:
     log.info("BRITISH CLUB webhook server is starting")
     web.run_app(app, host="0.0.0.0", port=int(os.getenv("PORT", "10000")))
 
-
-if __name__ == "__main__":
-    asyncio.run(main())
 
 if __name__ == "__main__":
     asyncio.run(main())
