@@ -6,6 +6,8 @@ Telegram bot built with Python, aiogram 3 and PostgreSQL. Designed to run as a R
 
 - Telegram registration and profile
 - British Checks (BC) wallet; new accounts start with 2,000 BC
+- Optional BC top-ups via Telegram Stars (10,000 BC for 25 Stars, with larger discounted packs)
+- BC top-ups are recorded in a separate PostgreSQL ledger and credited only once per confirmed Telegram payment
 - Owner-only user count and wallet issuance
 - Private support inbox: users message the owner through the bot; only configured admins receive messages and can reply
 - PostgreSQL persistence
