@@ -254,6 +254,22 @@ async def pre_checkout_handler(query: PreCheckoutQuery) -> None:
     if query.currency != "XTR" or query.total_amount != product["stars"]:
         await query.answer(ok=False, error_message="Сумма счёта не совпадает.")
         return
+    assert pool is not None
+    async with pool.acquire() as conn:
+        accepted = await conn.fetchval(
+            "SELECT star_terms_accepted_at IS NOT NULL FROM users WHERE telegram_id=$1",
+            query.from_user.id,
+        )
+        already_owned = await conn.fetchval(
+            "SELECT 1 FROM star_purchases WHERE user_id=$1 AND product_code=$2",
+            query.from_user.id, code,
+        )
+    if not accepted:
+        await query.answer(ok=False, error_message="Сначала прими условия магазина.")
+        return
+    if already_owned:
+        await query.answer(ok=False, error_message="Этот товар у тебя уже есть.")
+        return
     await query.answer(ok=True)
 
 
