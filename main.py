@@ -1,7 +1,9 @@
 import asyncio
 import logging
 import os
+import hmac
 from html import escape
+from aiohttp import web
 
 import asyncpg
 from aiogram import Bot, Dispatcher, F
@@ -15,6 +17,7 @@ from aiogram.types import (
     Message,
     LabeledPrice,
     PreCheckoutQuery,
+    Update,
 )
 
 logging.basicConfig(level=logging.INFO)
@@ -626,6 +629,49 @@ async def callback_router(callback: CallbackQuery) -> None:
         await callback.answer()
 
 
+async def telegram_webhook(request: web.Request) -> web.Response:
+    secret = os.getenv("WEBHOOK_SECRET", "")
+    supplied = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
+    if not secret or not hmac.compare_digest(secret, supplied):
+        raise web.HTTPUnauthorized()
+    bot: Bot = request.app["bot"]
+    dp: Dispatcher = request.app["dispatcher"]
+    try:
+        payload = await request.json()
+        update = Update.model_validate(payload, context={"bot": bot})
+        await dp.feed_update(bot, update)
+    except Exception:
+        log.exception("Failed to process Telegram webhook update")
+        return web.Response(status=500, text="update failed")
+    return web.Response(text="ok")
+
+
+async def health_handler(request: web.Request) -> web.Response:
+    return web.json_response({"status": "ok", "service": "BRITISH CLUB"})
+
+
+async def on_startup(app: web.Application) -> None:
+    bot: Bot = app["bot"]
+    base_url = os.getenv("RENDER_EXTERNAL_URL", "").rstrip("/")
+    secret = os.getenv("WEBHOOK_SECRET", "")
+    if not base_url or not secret:
+        raise RuntimeError("RENDER_EXTERNAL_URL or WEBHOOK_SECRET is missing")
+    await bot.set_webhook(
+        url=f"{base_url}/telegram/webhook",
+        secret_token=secret,
+        allowed_updates=app["dispatcher"].resolve_used_update_types(),
+        drop_pending_updates=False,
+    )
+    log.info("Telegram webhook configured")
+
+
+async def on_cleanup(app: web.Application) -> None:
+    bot: Bot = app["bot"]
+    await bot.session.close()
+    if pool:
+        await pool.close()
+
+
 async def main() -> None:
     await init_db()
     bot = Bot(BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
@@ -643,14 +689,21 @@ async def main() -> None:
     dp.message.register(successful_payment_handler, F.successful_payment)
     dp.pre_checkout_query.register(pre_checkout_handler)
     dp.message.register(text_router, F.text)
-    log.info("BRITISH CLUB bot is starting")
-    try:
-        await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
-    finally:
-        await bot.session.close()
-        if pool:
-            await pool.close()
 
+    app = web.Application()
+    app["bot"] = bot
+    app["dispatcher"] = dp
+    app.router.add_get("/", health_handler)
+    app.router.add_get("/health", health_handler)
+    app.router.add_post("/telegram/webhook", telegram_webhook)
+    app.on_startup.append(on_startup)
+    app.on_cleanup.append(on_cleanup)
+    log.info("BRITISH CLUB webhook server is starting")
+    web.run_app(app, host="0.0.0.0", port=int(os.getenv("PORT", "10000")))
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
 
 if __name__ == "__main__":
     asyncio.run(main())
