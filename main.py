@@ -432,7 +432,48 @@ async def credit_handler(message: Message) -> None:
 
 async def callback_router(callback: CallbackQuery) -> None:
     data = callback.data or ""
-    if data == "games":
+    if data == "terms":
+        await callback.message.answer(
+            "📜 <b>Условия магазина BRITISH CLUB</b>\\n"
+            "Цифровые товары оплачиваются только Telegram Stars. Stars списываются с покупателя, "
+            "платёж получает бот. Товары дают декоративные отметки в профиле, не имеют денежной "
+            "стоимости и не обмениваются на BC. British Checks не продаются за Stars и не используются "
+            "для ставок. Вопросы оплаты и возврата: /paysupport."
+        )
+        await callback.answer()
+    elif data == "star_shop":
+        assert pool is not None
+        async with pool.acquire() as conn:
+            accepted = await conn.fetchval(
+                "SELECT star_terms_accepted_at IS NOT NULL FROM users WHERE telegram_id=$1",
+                callback.from_user.id,
+            )
+        if accepted:
+            await callback.message.answer(
+                "⭐ <b>Магазин BRITISH CLUB</b>\\nВыбери цифровое украшение профиля:",
+                reply_markup=star_shop_keyboard(),
+            )
+        else:
+            await callback.message.answer(
+                "Перед покупкой прочитай условия магазина и подтверди согласие.",
+                reply_markup=star_terms_keyboard(),
+            )
+        await callback.answer()
+    elif data == "star_terms_accept":
+        assert pool is not None
+        async with pool.acquire() as conn:
+            await conn.execute(
+                "UPDATE users SET star_terms_accepted_at=NOW() WHERE telegram_id=$1",
+                callback.from_user.id,
+            )
+        await callback.message.answer(
+            "⭐ <b>Магазин BRITISH CLUB</b>\\nВыбери цифровое украшение профиля:",
+            reply_markup=star_shop_keyboard(),
+        )
+        await callback.answer("Условия приняты.")
+    elif data.startswith("star_buy:"):
+        await send_star_invoice(callback)
+    elif data == "games":
         keyboard = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="🧠 Викторина", callback_data="game_quiz")],
             [InlineKeyboardButton(text="✂️ Камень, ножницы, бумага", callback_data="game_rps")],
