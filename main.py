@@ -10,6 +10,8 @@ from aiogram import Bot, Dispatcher, F
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.filters import Command, CommandStart
+from mines_game import start_mines, pick_mine
+
 from aiogram.types import (
     CallbackQuery,
     InlineKeyboardButton,
@@ -83,6 +85,8 @@ async def init_db() -> None:
             )
         """)
         await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS star_terms_accepted_at TIMESTAMPTZ")
+        await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS game_points BIGINT NOT NULL DEFAULT 1000")
+        await conn.execute("""CREATE TABLE IF NOT EXISTS mines_games (game_id TEXT PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES users(telegram_id), chat_id BIGINT NOT NULL, message_id BIGINT, mines INTEGER[] NOT NULL, status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','won','lost')), created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())""")
         await conn.execute("""
             CREATE TABLE IF NOT EXISTS star_purchases (
                 id BIGSERIAL PRIMARY KEY,
@@ -504,10 +508,15 @@ async def callback_router(callback: CallbackQuery) -> None:
         keyboard = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="🧠 Викторина", callback_data="game_quiz")],
             [InlineKeyboardButton(text="✂️ Камень, ножницы, бумага", callback_data="game_rps")],
+            [InlineKeyboardButton(text="💣 Мины", callback_data="mines_start")],
             [InlineKeyboardButton(text="⬅️ Главное меню", callback_data="home")],
         ])
         await callback.message.answer("🎮 <b>Мини-игры</b>\\nВыбери игру кнопкой:", reply_markup=keyboard)
         await callback.answer()
+    elif data == "mines_start":
+        await start_mines(callback, pool)
+    elif data.startswith("mine:"):
+        await pick_mine(callback, pool)
     elif data == "game_quiz":
         keyboard = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="Лондон", callback_data="quiz_right"),
@@ -693,7 +702,7 @@ def main() -> None:
     dp.message.register(terms_handler, Command("terms"))
     dp.callback_query.register(support_callback, F.data == "support")
     dp.callback_query.register(admin_reply_callback, F.data.startswith("reply:"))
-    dp.callback_query.register(callback_router, F.data.in_({"balance", "profile", "games", "game_quiz", "quiz_right", "quiz_wrong", "game_rps", "home", "admin_users", "admin_credit_users", "admin_stats", "star_shop", "star_terms_accept", "terms"}) | F.data.startswith("star_buy:") | F.data.startswith("rps_") | F.data.startswith("pick_user:") | F.data.startswith("credit_amount:"))
+    dp.callback_query.register(callback_router, F.data.in_({"balance", "profile", "games", "game_quiz", "quiz_right", "quiz_wrong", "game_rps", "home", "admin_users", "admin_credit_users", "admin_stats", "star_shop", "star_terms_accept", "terms", "mines_start"}) | F.data.startswith("mine:") | F.data.startswith("star_buy:") | F.data.startswith("rps_") | F.data.startswith("pick_user:") | F.data.startswith("credit_amount:"))
     dp.message.register(successful_payment_handler, F.successful_payment)
     dp.pre_checkout_query.register(pre_checkout_handler)
     dp.message.register(text_router, F.text)
