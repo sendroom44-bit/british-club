@@ -41,9 +41,9 @@ credit_targets: dict[int, int] = {}
 
 # Digital, non-gambling perks. Telegram Stars are never converted into BC.
 STAR_PRODUCTS = {
-    "profile_style": {"title": "Оформление профиля", "description": "Уникальное оформление профиля BRITISH CLUB.", "stars": 25},
+    "profile_style": {"title": "Подпись клуба", "description": "Особая подпись в профиле BRITISH CLUB.", "stars": 25},
     "club_badge": {"title": "Значок клуба", "description": "Постоянный декоративный значок в профиле.", "stars": 50},
-    "royal_theme": {"title": "Королевская тема", "description": "Эксклюзивная цветовая тема профиля.", "stars": 75},
+    "royal_theme": {"title": "Королевский титул", "description": "Особый титул в профиле BRITISH CLUB.", "stars": 75},
 }
 
 
@@ -78,6 +78,7 @@ async def init_db() -> None:
                 created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
             )
         """)
+        await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS star_terms_accepted_at TIMESTAMPTZ")
         await conn.execute("""
             CREATE TABLE IF NOT EXISTS star_purchases (
                 id BIGSERIAL PRIMARY KEY,
@@ -142,6 +143,19 @@ async def get_owned_perks(user_id: int) -> list[str]:
     return [STAR_PRODUCTS[row["product_code"]]["title"] for row in rows if row["product_code"] in STAR_PRODUCTS]
 
 
+async def terms_handler(message: Message) -> None:
+    await message.answer(
+        "📜 <b>Условия магазина BRITISH CLUB</b>\\n"
+        "1. Оплата цифровых товаров производится только Telegram Stars.\\n"
+        "2. Stars списываются с аккаунта покупателя, а платёж получает бот.\\n"
+        "3. Товары — декоративные отметки внутри профиля BRITISH CLUB; "
+        "они не обмениваются на деньги или British Checks.\\n"
+        "4. British Checks не продаются за Stars и не используются для ставок.\\n"
+        "5. По вопросам оплаты и возврата напиши разработчику через /paysupport.\\n"
+        "6. Покупка становится доступна после подтверждения оплаты Telegram."
+    )
+
+
 async def start_handler(message: Message) -> None:
     await register_user(message)
     await message.answer(
@@ -180,6 +194,14 @@ async def profile_handler(message: Message) -> None:
         f"Баланс: <b>{user['balance']:,} BC</b>\n"
         f"Покупки ⭐: {perks_text}".replace(",", " ")
     )
+
+
+def star_terms_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="✅ Принимаю условия", callback_data="star_terms_accept")],
+        [InlineKeyboardButton(text="📜 Полные условия", callback_data="terms")],
+        [InlineKeyboardButton(text="⬅️ Главное меню", callback_data="home")],
+    ])
 
 
 def star_shop_keyboard() -> InlineKeyboardMarkup:
@@ -556,9 +578,11 @@ async def main() -> None:
     dp.message.register(profile_handler, Command("profile"))
     dp.message.register(admin_handler, Command("admin"))
     dp.message.register(support_prompt, Command("support"))
+    dp.message.register(support_prompt, Command("paysupport"))
+    dp.message.register(terms_handler, Command("terms"))
     dp.callback_query.register(support_callback, F.data == "support")
     dp.callback_query.register(admin_reply_callback, F.data.startswith("reply:"))
-    dp.callback_query.register(callback_router, F.data.in_({"balance", "profile", "games", "game_quiz", "quiz_right", "quiz_wrong", "game_rps", "home", "admin_users", "admin_credit_users", "admin_stats", "star_shop"}) | F.data.startswith("star_buy:") | F.data.startswith("rps_") | F.data.startswith("pick_user:") | F.data.startswith("credit_amount:"))
+    dp.callback_query.register(callback_router, F.data.in_({"balance", "profile", "games", "game_quiz", "quiz_right", "quiz_wrong", "game_rps", "home", "admin_users", "admin_credit_users", "admin_stats", "star_shop", "star_terms_accept", "terms"}) | F.data.startswith("star_buy:") | F.data.startswith("rps_") | F.data.startswith("pick_user:") | F.data.startswith("credit_amount:"))
     dp.message.register(successful_payment_handler, F.successful_payment)
     dp.pre_checkout_query.register(pre_checkout_handler)
     dp.message.register(text_router, F.text)
