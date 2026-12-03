@@ -35,6 +35,7 @@ if not ADMIN_IDS:
 
 pool: asyncpg.Pool | None = None
 reply_targets: dict[int, int] = {}
+credit_targets: dict[int, int] = {}
 
 
 async def init_db() -> None:
@@ -93,7 +94,8 @@ def main_menu() -> InlineKeyboardMarkup:
             InlineKeyboardButton(text="👤 Профиль", callback_data="profile"),
         ],
         [
-            InlineKeyboardButton(text="💬 Связь с разработчиком", callback_data="support"),
+            InlineKeyboardButton(text="🎮 Мини-игры", callback_data="games"),
+            InlineKeyboardButton(text="💬 Разработчик", callback_data="support"),
         ],
     ])
 
@@ -281,7 +283,118 @@ async def credit_handler(message: Message) -> None:
 
 
 async def callback_router(callback: CallbackQuery) -> None:
-    if callback.data == "balance":
+    data = callback.data or ""
+    if data == "games":
+        keyboard = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="🧠 Викторина", callback_data="game_quiz")],
+            [InlineKeyboardButton(text="✂️ Камень, ножницы, бумага", callback_data="game_rps")],
+            [InlineKeyboardButton(text="⬅️ Главное меню", callback_data="home")],
+        ])
+        await callback.message.answer("🎮 <b>Мини-игры</b>\\nВыбери игру кнопкой:", reply_markup=keyboard)
+        await callback.answer()
+    elif data == "game_quiz":
+        keyboard = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="Лондон", callback_data="quiz_wrong"),
+             InlineKeyboardButton(text="Эдинбург", callback_data="quiz_right")],
+            [InlineKeyboardButton(text="Манчестер", callback_data="quiz_wrong")],
+        ])
+        await callback.message.answer("🧠 Столица Великобритании?", reply_markup=keyboard)
+        await callback.answer()
+    elif data == "quiz_right":
+        await callback.message.answer("✅ Верно! Это Лондон. Отличная работа.")
+        await callback.answer()
+    elif data == "quiz_wrong":
+        await callback.message.answer("Не совсем. Правильный ответ — Лондон.")
+        await callback.answer()
+    elif data == "game_rps":
+        keyboard = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="🪨 Камень", callback_data="rps_rock"),
+             InlineKeyboardButton(text="📄 Бумага", callback_data="rps_paper"),
+             InlineKeyboardButton(text="✂️ Ножницы", callback_data="rps_scissors")],
+        ])
+        await callback.message.answer("Выбери ход:", reply_markup=keyboard)
+        await callback.answer()
+    elif data.startswith("rps_"):
+        import random
+        choices = {"rps_rock": "Камень", "rps_paper": "Бумага", "rps_scissors": "Ножницы"}
+        bot_choice = random.choice(list(choices))
+        user_choice = data
+        if user_choice == bot_choice:
+            result = "Ничья!"
+        elif (user_choice, bot_choice) in {
+            ("rps_rock", "rps_scissors"), ("rps_paper", "rps_rock"),
+            ("rps_scissors", "rps_paper")
+        }:
+            result = "Ты выиграл раунд!"
+        else:
+            result = "В этот раз победил бот."
+        await callback.message.answer(f"Ты: {choices[user_choice]}\\nБот: {choices[bot_choice]}\\n{result}")
+        await callback.answer()
+    elif data == "home":
+        await callback.message.answer("🇬🇧 <b>BRITISH CLUB</b>", reply_markup=main_menu())
+        await callback.answer()
+    elif data in {"admin_users", "admin_credit_users"}:
+        if callback.from_user.id not in ADMIN_IDS:
+            await callback.answer("Недостаточно прав.", show_alert=True)
+            return
+        assert pool is not None
+        async with pool.acquire() as conn:
+            users = await conn.fetch("SELECT telegram_id, display_name FROM users ORDER BY created_at DESC LIMIT 20")
+        buttons = []
+        for row in users:
+            buttons.append([InlineKeyboardButton(
+                text=f"{row['display_name'][:24]} · {row['telegram_id']}",
+                callback_data=f"pick_user:{row['telegram_id']}" if data == "admin_credit_users" else f"show_user:{row['telegram_id']}"
+            )])
+        await callback.message.answer(
+            "Выбери пользователя кнопкой:" if data == "admin_credit_users" else "Последние зарегистрированные пользователи:",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons) if buttons else None,
+        )
+        await callback.answer()
+    elif data.startswith("pick_user:"):
+        if callback.from_user.id not in ADMIN_IDS:
+            await callback.answer("Недостаточно прав.", show_alert=True)
+            return
+        target = int(data.split(":", 1)[1])
+        credit_targets[callback.from_user.id] = target
+        amounts = [100, 500, 1000, 5000, 10000]
+        keyboard = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text=f"+{amount:,} BC".replace(",", " "), callback_data=f"credit_amount:{amount}")]
+            for amount in amounts
+        ])
+        await callback.message.answer("Выбери сумму начисления:", reply_markup=keyboard)
+        await callback.answer()
+    elif data.startswith("credit_amount:"):
+        if callback.from_user.id not in ADMIN_IDS or callback.from_user.id not in credit_targets:
+            await callback.answer("Сначала выбери пользователя.", show_alert=True)
+            return
+        amount = int(data.split(":", 1)[1])
+        target = credit_targets.pop(callback.from_user.id)
+        assert pool is not None
+        async with pool.acquire() as conn:
+            async with conn.transaction():
+                exists = await conn.fetchval("SELECT 1 FROM users WHERE telegram_id=$1", target)
+                if not exists:
+                    await callback.answer("Пользователь не найден.", show_alert=True)
+                    return
+                await conn.execute("UPDATE users SET balance=balance+$1 WHERE telegram_id=$2", amount, target)
+                await conn.execute(
+                    "INSERT INTO wallet_transactions (user_id, amount, reason) VALUES ($1, $2, $3)",
+                    target, amount, f"Начисление владельцем {callback.from_user.id}"
+                )
+        await callback.message.answer(f"✅ Начислено {amount:,} BC пользователю {target}.".replace(",", " "))
+        try:
+            await callback.bot.send_message(target, f"💷 Тебе начислено {amount:,} BC.".replace(",", " "))
+        except Exception:
+            pass
+        await callback.answer("Готово")
+    elif data == "admin_stats": 
+        if callback.from_user.id not in ADMIN_IDS:
+            await callback.answer("Недостаточно прав.", show_alert=True)
+            return
+        await admin_handler(callback.message)
+        await callback.answer()
+    elif callback.data == "balance":
         user = await get_user(callback.from_user.id)
         if user:
             await callback.message.answer(f"💷 Баланс: <b>{user['balance']:,} BC</b>".replace(",", " "))
@@ -309,7 +422,7 @@ async def main() -> None:
     dp.message.register(support_prompt, Command("support"))
     dp.callback_query.register(support_callback, F.data == "support")
     dp.callback_query.register(admin_reply_callback, F.data.startswith("reply:"))
-    dp.callback_query.register(callback_router, F.data.in_({"balance", "profile"}))
+    dp.callback_query.register(callback_router, F.data.in_({"balance", "profile", "games", "game_quiz", "quiz_right", "quiz_wrong", "game_rps", "home", "admin_users", "admin_credit_users", "admin_stats"}) | F.data.startswith("rps_") | F.data.startswith("pick_user:") | F.data.startswith("credit_amount:"))
     dp.message.register(text_router, F.text)
     log.info("BRITISH CLUB bot is starting")
     try:
