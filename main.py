@@ -13,6 +13,8 @@ from aiogram.types import (
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     Message,
+    LabeledPrice,
+    PreCheckoutQuery,
 )
 
 logging.basicConfig(level=logging.INFO)
@@ -36,6 +38,13 @@ if not ADMIN_IDS:
 pool: asyncpg.Pool | None = None
 reply_targets: dict[int, int] = {}
 credit_targets: dict[int, int] = {}
+
+# Digital, non-gambling perks. Telegram Stars are never converted into BC.
+STAR_PRODUCTS = {
+    "profile_style": {"title": "Оформление профиля", "description": "Уникальное оформление профиля BRITISH CLUB.", "stars": 25},
+    "club_badge": {"title": "Значок клуба", "description": "Постоянный декоративный значок в профиле.", "stars": 50},
+    "royal_theme": {"title": "Королевская тема", "description": "Эксклюзивная цветовая тема профиля.", "stars": 75},
+}
 
 
 async def init_db() -> None:
@@ -69,6 +78,17 @@ async def init_db() -> None:
                 created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
             )
         """)
+        await conn.execute("""
+            CREATE TABLE IF NOT EXISTS star_purchases (
+                id BIGSERIAL PRIMARY KEY,
+                user_id BIGINT NOT NULL REFERENCES users(telegram_id),
+                product_code TEXT NOT NULL,
+                telegram_charge_id TEXT UNIQUE NOT NULL,
+                total_amount INTEGER NOT NULL,
+                currency TEXT NOT NULL DEFAULT 'XTR',
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        """)
 
 
 async def register_user(message: Message) -> None:
@@ -95,6 +115,9 @@ def main_menu() -> InlineKeyboardMarkup:
         ],
         [
             InlineKeyboardButton(text="🎮 Мини-игры", callback_data="games"),
+            InlineKeyboardButton(text="⭐ Магазин", callback_data="star_shop"),
+        ],
+        [
             InlineKeyboardButton(text="💬 Разработчик", callback_data="support"),
         ],
     ])
@@ -144,6 +167,91 @@ async def profile_handler(message: Message) -> None:
         f"Telegram ID: <code>{user['telegram_id']}</code>\n"
         f"Баланс: <b>{user['balance']:,} BC</b>".replace(",", " ")
     )
+
+
+def star_shop_keyboard() -> InlineKeyboardMarkup:
+    rows = []
+    for code, product in STAR_PRODUCTS.items():
+        rows.append([InlineKeyboardButton(
+            text=f"⭐ {product['title']} — {product['stars']} Stars",
+            callback_data=f"star_buy:{code}",
+        )])
+    rows.append([InlineKeyboardButton(text="⬅️ Главное меню", callback_data="home")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+async def send_star_invoice(callback: CallbackQuery) -> None:
+    if callback.from_user is None or callback.message is None:
+        await callback.answer()
+        return
+    code = (callback.data or "").split(":", 1)[1]
+    product = STAR_PRODUCTS.get(code)
+    if product is None:
+        await callback.answer("Товар не найден.", show_alert=True)
+        return
+    await callback.bot.send_invoice(
+        chat_id=callback.from_user.id,
+        title=product["title"],
+        description=product["description"],
+        payload=f"british_club:{code}:{callback.from_user.id}",
+        provider_token="",
+        currency="XTR",
+        prices=[LabeledPrice(label=product["title"], amount=product["stars"])],
+    )
+    await callback.answer("Счёт отправлен.")
+
+
+async def pre_checkout_handler(query: PreCheckoutQuery) -> None:
+    parts = query.invoice_payload.split(":")
+    if len(parts) != 3 or parts[0] != "british_club":
+        await query.answer(ok=False, error_message="Некорректный заказ.")
+        return
+    code = parts[1]
+    try:
+        owner_id = int(parts[2])
+    except ValueError:
+        await query.answer(ok=False, error_message="Некорректный заказ.")
+        return
+    product = STAR_PRODUCTS.get(code)
+    if owner_id != query.from_user.id or product is None:
+        await query.answer(ok=False, error_message="Этот счёт не предназначен для вашего аккаунта.")
+        return
+    if query.currency != "XTR" or query.total_amount != product["stars"]:
+        await query.answer(ok=False, error_message="Сумма счёта не совпадает.")
+        return
+    await query.answer(ok=True)
+
+
+async def successful_payment_handler(message: Message) -> None:
+    payment = message.successful_payment
+    if payment is None or message.from_user is None:
+        return
+    parts = payment.invoice_payload.split(":")
+    if len(parts) != 3 or parts[0] != "british_club":
+        return
+    code = parts[1]
+    product = STAR_PRODUCTS.get(code)
+    if product is None or payment.currency != "XTR" or payment.total_amount != product["stars"]:
+        log.error("Unexpected successful payment payload or amount")
+        return
+    assert pool is not None
+    async with pool.acquire() as conn:
+        async with conn.transaction():
+            inserted = await conn.fetchval("""
+                INSERT INTO star_purchases
+                    (user_id, product_code, telegram_charge_id, total_amount, currency)
+                VALUES ($1, $2, $3, $4, $5)
+                ON CONFLICT (telegram_charge_id) DO NOTHING
+                RETURNING id
+            """, message.from_user.id, code, payment.telegram_payment_charge_id,
+                 payment.total_amount, payment.currency)
+    if inserted:
+        await message.answer(
+            f"✅ Оплата прошла! Приобретено: <b>{escape(product['title'])}</b>.\n"
+            "Покупка сохранена в аккаунте BRITISH CLUB."
+        )
+    else:
+        await message.answer("Этот платёж уже был учтён.")
 
 
 async def support_prompt(message: Message) -> None:
@@ -434,7 +542,9 @@ async def main() -> None:
     dp.message.register(support_prompt, Command("support"))
     dp.callback_query.register(support_callback, F.data == "support")
     dp.callback_query.register(admin_reply_callback, F.data.startswith("reply:"))
-    dp.callback_query.register(callback_router, F.data.in_({"balance", "profile", "games", "game_quiz", "quiz_right", "quiz_wrong", "game_rps", "home", "admin_users", "admin_credit_users", "admin_stats"}) | F.data.startswith("rps_") | F.data.startswith("pick_user:") | F.data.startswith("credit_amount:"))
+    dp.callback_query.register(callback_router, F.data.in_({"balance", "profile", "games", "game_quiz", "quiz_right", "quiz_wrong", "game_rps", "home", "admin_users", "admin_credit_users", "admin_stats", "star_shop"}) | F.data.startswith("star_buy:") | F.data.startswith("rps_") | F.data.startswith("pick_user:") | F.data.startswith("credit_amount:"))
+    dp.message.register(successful_payment_handler, F.successful_payment)
+    dp.pre_checkout_query.register(pre_checkout_handler)
     dp.message.register(text_router, F.text)
     log.info("BRITISH CLUB bot is starting")
     try:
