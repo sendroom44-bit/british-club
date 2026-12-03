@@ -239,11 +239,16 @@ async def admin_handler(message: Message) -> None:
     async with pool.acquire() as conn:
         count = await conn.fetchval("SELECT COUNT(*) FROM users")
         total = await conn.fetchval("SELECT COALESCE(SUM(balance), 0) FROM users")
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="👥 Список пользователей", callback_data="admin_users")],
+        [InlineKeyboardButton(text="💷 Начислить чеки", callback_data="admin_credit_users")],
+        [InlineKeyboardButton(text="🔄 Обновить статистику", callback_data="admin_stats")],
+    ])
     await message.answer(
-        "🛡 <b>Панель владельца</b>\n"
-        f"Пользователей: <b>{count}</b>\n"
-        f"Всего BC на балансах: <b>{total:,}</b>\n\n"
-        "Начисление: <code>/credit USER_ID AMOUNT</code>".replace(",", " ")
+        "🛡 <b>Панель владельца</b>\\n"
+        f"Пользователей: <b>{count}</b>\\n"
+        f"Всего BC на балансах: <b>{total:,}</b>".replace(",", " "),
+        reply_markup=keyboard,
     )
 
 
@@ -392,7 +397,15 @@ async def callback_router(callback: CallbackQuery) -> None:
         if callback.from_user.id not in ADMIN_IDS:
             await callback.answer("Недостаточно прав.", show_alert=True)
             return
-        await admin_handler(callback.message)
+        assert pool is not None
+        async with pool.acquire() as conn:
+            count = await conn.fetchval("SELECT COUNT(*) FROM users")
+            total = await conn.fetchval("SELECT COALESCE(SUM(balance), 0) FROM users")
+        await callback.message.answer(
+            "🛡 <b>Статистика BRITISH CLUB</b>\\n"
+            f"Пользователей: <b>{count}</b>\\n"
+            f"Всего BC: <b>{total:,}</b>".replace(",", " ")
+        )
         await callback.answer()
     elif callback.data == "balance":
         user = await get_user(callback.from_user.id)
