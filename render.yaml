@@ -1,0 +1,22 @@
+services:
+  - type: worker
+    name: british-club-bot
+    runtime: python
+    plan: starter
+    buildCommand: pip install -r requirements.txt
+    startCommand: python main.py
+    envVars:
+      - key: BOT_TOKEN
+        sync: false
+      - key: DATABASE_URL
+        fromDatabase:
+          name: british-club-db
+          property: connectionString
+      - key: ADMIN_IDS
+        sync: false
+
+databases:
+  - name: british-club-db
+    plan: basic-256mb
+    databaseName: british_club
+    user: british_club
