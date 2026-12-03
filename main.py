@@ -565,7 +565,7 @@ async def callback_router(callback: CallbackQuery) -> None:
             "📜 <b>Условия магазина BRITISH CLUB</b>\\n"
             "Цифровые товары оплачиваются только Telegram Stars. Stars списываются с покупателя, "
             "платёж получает бот. Товары дают декоративные отметки в профиле, не имеют денежной "
-            "стоимости и не обмениваются на BC. BC можно пополнять за Stars и тратить на цифровые покупки внутри клуба; BC не выводятся в деньги и не используются "
+            "стоимости и не обмениваются на BC. BC можно пополнять за Stars и тратить на цифровые покупки внутри клуба; BC не выводятся в деньги и не используются для ставок "
             "для ставок. Вопросы оплаты и возврата: /paysupport."
         )
         await callback.answer()
@@ -812,7 +812,7 @@ def main() -> None:
     dp.message.register(terms_handler, Command("terms"))
     dp.callback_query.register(support_callback, F.data == "support")
     dp.callback_query.register(admin_reply_callback, F.data.startswith("reply:"))
-    dp.callback_query.register(callback_router, F.data.in_({"balance", "profile", "games", "game_quiz", "quiz_right", "quiz_wrong", "game_rps", "home", "admin_users", "admin_credit_users", "admin_stats", "star_shop", "star_terms_accept", "terms", "mines_start"}) | F.data.startswith("mine:") | F.data.startswith("star_buy:") | F.data.startswith("bc_buy:") | F.data.startswith("rps_") | F.data.startswith("pick_user:") | F.data.startswith("credit_amount:"))
+    dp.callback_query.register(callback_router, F.data.in_({"balance", "profile", "games", "game_quiz", "quiz_right", "quiz_wrong", "game_rps", "home", "admin_users", "admin_credit_users", "admin_stats", "star_shop", "star_terms_accept", "terms", "mines_start", "bc_shop"}) | F.data.startswith("mine:") | F.data.startswith("star_buy:") | F.data.startswith("bc_buy:") | F.data.startswith("rps_") | F.data.startswith("pick_user:") | F.data.startswith("credit_amount:"))
     dp.message.register(successful_payment_handler, F.successful_payment)
     dp.pre_checkout_query.register(pre_checkout_handler)
     dp.message.register(text_router, F.text)
