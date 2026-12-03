@@ -1,4 +1,3 @@
-import asyncio
 import logging
 import os
 import secrets
@@ -660,6 +659,7 @@ async def health_handler(request: web.Request) -> web.Response:
 
 
 async def on_startup(app: web.Application) -> None:
+    await init_db()
     bot: Bot = app["bot"]
     base_url = os.getenv("RENDER_EXTERNAL_URL", "").rstrip("/")
     secret = WEBHOOK_SECRET
@@ -681,8 +681,7 @@ async def on_cleanup(app: web.Application) -> None:
         await pool.close()
 
 
-async def main() -> None:
-    await init_db()
+def main() -> None:
     bot = Bot(BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     dp = Dispatcher()
     dp.message.register(start_handler, CommandStart())
@@ -712,4 +711,4 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    main()
