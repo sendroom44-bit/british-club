@@ -570,22 +570,11 @@ async def callback_router(callback: CallbackQuery) -> None:
         )
         await callback.answer()
     elif data == "star_shop":
-        assert pool is not None
-        async with pool.acquire() as conn:
-            accepted = await conn.fetchval(
-                "SELECT star_terms_version >= $2 FROM users WHERE telegram_id=$1",
-                callback.from_user.id, CURRENT_SHOP_TERMS_VERSION,
-            )
-        if accepted:
-            await callback.message.answer(
-                "⭐ <b>Магазин BRITISH CLUB</b>\\nВыбери цифровое украшение профиля:",
-                reply_markup=star_shop_keyboard(),
-            )
-        else:
-            await callback.message.answer(
-                "Перед покупкой прочитай условия магазина и подтверди согласие.",
-                reply_markup=star_terms_keyboard(),
-            )
+        await callback.message.answer(
+            "⭐ <b>Магазин BRITISH CLUB</b>\\n"
+            "Выбери цифровое украшение профиля или пополни баланс BC:",
+            reply_markup=star_shop_keyboard(),
+        )
         await callback.answer()
     elif data == "star_terms_accept":
         assert pool is not None
@@ -610,10 +599,23 @@ async def callback_router(callback: CallbackQuery) -> None:
             reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
         )
         await callback.answer()
-    elif data.startswith("bc_buy:"):
-        await send_bc_invoice(callback)
-    elif data.startswith("star_buy:"):
-        await send_star_invoice(callback)
+    elif data.startswith("bc_buy:") or data.startswith("star_buy:"):
+        assert pool is not None
+        async with pool.acquire() as conn:
+            accepted = await conn.fetchval(
+                "SELECT star_terms_version >= $2 FROM users WHERE telegram_id=$1",
+                callback.from_user.id, CURRENT_SHOP_TERMS_VERSION,
+            )
+        if not accepted:
+            await callback.message.answer(
+                "Перед покупкой прочитай условия магазина и подтверди согласие.",
+                reply_markup=star_terms_keyboard(),
+            )
+            await callback.answer("Сначала подтверди условия магазина.", show_alert=True)
+        elif data.startswith("bc_buy:"):
+            await send_bc_invoice(callback)
+        else:
+            await send_star_invoice(callback)
     elif data == "games":
         keyboard = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="🧠 Викторина", callback_data="game_quiz")],
