@@ -37,3 +37,11 @@ Create the Render PostgreSQL database and Background Worker from `render.yaml`. 
 - `/admin` — overview
 - `/credit USER_ID AMOUNT` — issue BC to a registered user
 - Use the inline **Ответить** button on a support message to reply privately through the bot.
+
+
+## Mines mini-game
+
+- Free 5x5 Mines game with five hidden mines.
+- One pick per round: a safe cell awards 30 game points; a mine deducts 15 points (never below zero).
+- Starting a round costs nothing. Game points are stored separately from the BC wallet, cannot be purchased, and have no cash value.
+- Round state is stored in PostgreSQL, and completed rounds cannot be replayed from old buttons.
