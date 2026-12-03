@@ -431,7 +431,6 @@ async def main() -> None:
     dp.message.register(balance_handler, Command("balance"))
     dp.message.register(profile_handler, Command("profile"))
     dp.message.register(admin_handler, Command("admin"))
-    dp.message.register(credit_handler, Command("credit"))
     dp.message.register(support_prompt, Command("support"))
     dp.callback_query.register(support_callback, F.data == "support")
     dp.callback_query.register(admin_reply_callback, F.data.startswith("reply:"))
