@@ -85,7 +85,6 @@ async def init_db() -> None:
             )
         """)
         await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS star_terms_accepted_at TIMESTAMPTZ")
-        await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS game_points BIGINT NOT NULL DEFAULT 1000")
         await conn.execute("""CREATE TABLE IF NOT EXISTS mines_games (game_id TEXT PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES users(telegram_id), chat_id BIGINT NOT NULL, message_id BIGINT, mines INTEGER[] NOT NULL, status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','won','lost')), created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())""")
         await conn.execute("""
             CREATE TABLE IF NOT EXISTS star_purchases (
