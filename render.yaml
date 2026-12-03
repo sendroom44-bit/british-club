@@ -1,12 +1,15 @@
 services:
-  - type: worker
+  - type: web
     name: british-club-bot
     runtime: python
-    plan: starter
+    plan: free
     buildCommand: pip install -r requirements.txt
     startCommand: python main.py
+    healthCheckPath: /health
     envVars:
       - key: BOT_TOKEN
+        sync: false
+      - key: WEBHOOK_SECRET
         sync: false
       - key: DATABASE_URL
         fromDatabase:
@@ -17,6 +20,6 @@ services:
 
 databases:
   - name: british-club-db
-    plan: basic-256mb
+    plan: free
     databaseName: british_club
     user: british_club
