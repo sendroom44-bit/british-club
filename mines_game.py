@@ -26,8 +26,8 @@ async def start_mines(callback: CallbackQuery, pool: asyncpg.Pool) -> None:
     game_id = secrets.token_hex(5)
     mines = random.sample(range(25), 5)
     async with pool.acquire() as conn:
-        points = await conn.fetchval('SELECT game_points FROM users WHERE telegram_id=$1', callback.from_user.id)
-        if points is None:
+        balance = await conn.fetchval('SELECT balance FROM users WHERE telegram_id=$1', callback.from_user.id)
+        if balance is None:
             await callback.answer('Сначала отправь /start.', show_alert=True)
             return
         await conn.execute(
@@ -35,10 +35,10 @@ async def start_mines(callback: CallbackQuery, pool: asyncpg.Pool) -> None:
             game_id, callback.from_user.id, callback.message.chat.id, mines
         )
     msg = await callback.message.answer(
-        '💣 <b>МИНЫ</b>\nПоле 5×5, внутри спрятано 5 мин.\n'
-        'Нажми на одну клетку. Безопасная клетка: <b>+30 очков</b>. Мина: <b>−15 очков</b>.\n\n'
-        f'🎯 Игровые очки: <b>{points:,}</b>\n'
-        'Игра бесплатная: за начало раунда очки не списываются.',
+        '💣 <b>МИНЫ</b>\\nПоле 5×5, внутри спрятано 5 мин.\\n'
+        'Нажми на одну клетку. Безопасная клетка: <b>+30 BC</b>. Мина: <b>−15 BC</b>.\\n\\n'
+        f'💷 Твой баланс: <b>{balance:,} BC</b>\\n'
+        'Игра бесплатная: за начало раунда BC не списываются.',
         reply_markup=board_keyboard(game_id)
     )
     async with pool.acquire() as conn:
@@ -80,9 +80,22 @@ async def pick_mine(callback: CallbackQuery, pool: asyncpg.Pool) -> None:
                 return
             lost = cell in game['mines']
             delta = -15 if lost else 30
-            await conn.execute('UPDATE mines_games SET status=$1 WHERE game_id=$2', 'lost' if lost else 'won', game_id)
-            await conn.execute('UPDATE users SET game_points=GREATEST(0,game_points+$1) WHERE telegram_id=$2', delta, callback.from_user.id)
-            points = await conn.fetchval('SELECT game_points FROM users WHERE telegram_id=$1', callback.from_user.id)
+            await conn.execute(
+                'UPDATE mines_games SET status=$1 WHERE game_id=$2',
+                'lost' if lost else 'won', game_id
+            )
+            await conn.execute(
+                'UPDATE users SET balance=GREATEST(0,balance+$1) WHERE telegram_id=$2',
+                delta, callback.from_user.id
+            )
+            await conn.execute(
+                'INSERT INTO wallet_transactions (user_id, amount, reason) VALUES ($1,$2,$3)',
+                callback.from_user.id, delta, 'Игра «Мины»'
+            )
+            balance = await conn.fetchval(
+                'SELECT balance FROM users WHERE telegram_id=$1',
+                callback.from_user.id
+            )
     rows = []
     for r in range(5):
         line = []
@@ -95,12 +108,11 @@ async def pick_mine(callback: CallbackQuery, pool: asyncpg.Pool) -> None:
             else:
                 line.append('⬜')
         rows.append(' '.join(line))
-    outcome = '💥 <b>Попалась мина!</b> Ты потерял 15 игровых очков.' if lost else '🎉 <b>Победа!</b> Ты получил 30 игровых очков.'
+    outcome = '💥 <b>Попалась мина!</b> С баланса списано 15 BC.' if lost else '🎉 <b>Победа!</b> На баланс начислено 30 BC.'
     await callback.message.edit_text(
-        '💣 <b>МИНЫ — РАУНД ЗАВЕРШЁН</b>\n\n'
-        + outcome + '\n\n<code>' + '\n'.join(rows) + '</code>\n\n'
-        + f'🏆 Игровые очки: <b>{points:,}</b>\n'
-        + 'Очки мини-игры отдельны от баланса BC и не покупаются за деньги.',
+        '💣 <b>МИНЫ — РАУНД ЗАВЕРШЁН</b>\\n\\n'
+        + outcome + '\\n\\n<code>' + '\\n'.join(rows) + '</code>\\n\\n'
+        + f'💷 Текущий баланс: <b>{balance:,} BC</b>',
         reply_markup=result_keyboard()
     )
     await callback.answer('Мина!' if lost else 'Победа!')
