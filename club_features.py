@@ -268,3 +268,24 @@ async def pick_door(callback: CallbackQuery, pool) -> None:
         [InlineKeyboardButton(text="⬅️ Мини-игры", callback_data="games")],
     ]))
     await callback.answer("Победа!" if won else "Неудача.")
+
+
+async def claim_daily_bonus(callback: CallbackQuery, pool) -> None:
+    if not callback.from_user:
+        await callback.answer()
+        return
+    async with pool.acquire() as conn:
+        async with conn.transaction():
+            row = await conn.fetchrow("SELECT balance,last_daily_bonus FROM users WHERE telegram_id=$1 FOR UPDATE", callback.from_user.id)
+            if row is None:
+                await callback.answer("Сначала отправь /start.", show_alert=True)
+                return
+            today = date.today()
+            if row["last_daily_bonus"] == today:
+                await callback.answer("Сегодняшний бонус уже получен.", show_alert=True)
+                return
+            await conn.execute("UPDATE users SET balance=balance+500,last_daily_bonus=$1 WHERE telegram_id=$2", today, callback.from_user.id)
+            await conn.execute("INSERT INTO wallet_transactions(user_id,amount,reason) VALUES($1,500,'Ежедневный бонус')", callback.from_user.id)
+            balance = row["balance"] + 500
+    await callback.message.answer(f"🎁 Ежедневный бонус: <b>+500 BC</b>!\n💷 Баланс: <b>{_fmt(balance)} BC</b>")
+    await callback.answer("Бонус получен!")
