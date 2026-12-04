@@ -238,7 +238,8 @@ async def start_door_game(callback: CallbackQuery, pool) -> None:
     ]])
     async with pool.acquire() as conn:
         premium = await conn.fetchval("SELECT premium_until > NOW() FROM users WHERE telegram_id=$1", callback.from_user.id)
-    await callback.message.answer("🗝 <b>ТРИ ДВЕРИ</b>\nЗа одной дверью спрятан приз. Выбери одну.\nПобеда: +"+("140" if premium else "70")+" BC. Проигрыш: −"+("50" if premium else "100")+" BC.", reply_markup=keyboard)
+    displayed_reward = (140 if premium else 70) + await channel_bonus(callback.bot, callback.from_user.id)
+    await callback.message.answer("🗝 <b>ТРИ ДВЕРИ</b>\nЗа одной дверью спрятан приз. Выбери одну.\nПобеда: +"+str(displayed_reward)+" BC. Проигрыш: −"+("50" if premium else "100")+" BC.", reply_markup=keyboard)
     await callback.answer("Выбирай дверь!")
 
 
