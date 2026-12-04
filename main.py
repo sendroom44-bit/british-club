@@ -256,7 +256,6 @@ def star_shop_keyboard() -> InlineKeyboardMarkup:
             text=f"⭐ {product['title']} — {product['stars']} Stars",
             callback_data=f"star_buy:{code}",
         )])
-    rows.append([InlineKeyboardButton(text="👑 Премиум 25 дней — 25 Stars", callback_data="star_buy:premium_25d")])
     rows.append([InlineKeyboardButton(text="💷 Пополнить BC", callback_data="bc_shop")])
     rows.append([InlineKeyboardButton(text="⬅️ Главное меню", callback_data="home")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
