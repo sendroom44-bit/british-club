@@ -423,9 +423,21 @@ async def successful_payment_handler(message: Message) -> None:
                 RETURNING id
             """, message.from_user.id, code, payment.telegram_payment_charge_id,
                  payment.total_amount, payment.currency)
+            if inserted and code == "premium_25d":
+                await conn.execute("""
+                    UPDATE users
+                    SET balance = balance + 5000,
+                        premium_until = GREATEST(COALESCE(premium_until, NOW()), NOW()) + INTERVAL '25 days'
+                    WHERE telegram_id=$1
+                """, message.from_user.id)
+                await conn.execute(
+                    "INSERT INTO wallet_transactions (user_id, amount, reason) VALUES ($1, 5000, 'Премиум на 25 дней')",
+                    message.from_user.id,
+                )
     if inserted:
+        extra = "\n👑 Премиум активирован на 25 дней! Начислено +5 000 BC." if code == "premium_25d" else ""
         await message.answer(
-            f"✅ Оплата прошла! Приобретено: <b>{escape(product['title'])}</b>.\n"
+            f"✅ Оплата прошла! Приобретено: <b>{escape(product['title'])}</b>.{extra}\n"
             "Покупка сохранена в аккаунте BRITISH CLUB."
         )
     else:
