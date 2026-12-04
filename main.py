@@ -692,7 +692,8 @@ async def callback_router(callback: CallbackQuery) -> None:
                     await callback.message.answer("Сначала отправь /start.")
                     await callback.answer()
                     return
-                penalty = min(100, balance_before)
+                premium = await conn.fetchval("SELECT premium_until > NOW() FROM users WHERE telegram_id=$1", callback.from_user.id)
+                penalty = min(50 if premium else 100, balance_before)
                 if penalty:
                     await conn.execute("UPDATE users SET balance=balance-$1 WHERE telegram_id=$2", penalty, callback.from_user.id)
                     await conn.execute(
@@ -740,7 +741,8 @@ async def callback_router(callback: CallbackQuery) -> None:
                         await callback.message.answer("Сначала отправь /start.")
                         await callback.answer()
                         return
-                    penalty = min(100, balance_before)
+                    premium = await conn.fetchval("SELECT premium_until > NOW() FROM users WHERE telegram_id=$1", callback.from_user.id)
+                    penalty = min(50 if premium else 100, balance_before)
                     if penalty:
                         await conn.execute("UPDATE users SET balance=balance-$1 WHERE telegram_id=$2", penalty, callback.from_user.id)
                         await conn.execute(
