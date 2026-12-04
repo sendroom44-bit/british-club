@@ -775,7 +775,7 @@ async def callback_router(callback: CallbackQuery) -> None:
         else:
             extra = "\\n💷 Ничья — баланс не изменился."
         await callback.message.answer(f"Ты: {choices[user_choice]}\\nБот: {choices[bot_choice]}\\n{result}{extra}")
-        await callback.answer("−100 BC" if penalty else "Готово")
+        await callback.answer(f"−{penalty} BC" if penalty else (f"+{reward} BC" if reward else "Ничья"))
     elif data == "home":
         await callback.message.answer("🇬🇧 <b>BRITISH CLUB</b>", reply_markup=main_menu())
         await callback.answer()
