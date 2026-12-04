@@ -51,6 +51,7 @@ STAR_PRODUCTS = {
     "profile_style": {"title": "Подпись клуба", "description": "Особая подпись в профиле BRITISH CLUB.", "stars": 25},
     "club_badge": {"title": "Значок клуба", "description": "Постоянный декоративный значок в профиле.", "stars": 50},
     "royal_theme": {"title": "Королевский титул", "description": "Особый титул в профиле BRITISH CLUB.", "stars": 75},
+    "premium_25d": {"title": "Премиум на 25 дней", "description": "25 дней премиум-статуса: +5 000 BC, ежедневный бонус ×3, потери в играх на 50% ниже, выигрыши ×2.", "stars": 25},
 }
 
 # BC packages: larger packs provide a better exchange rate.
@@ -80,6 +81,7 @@ async def init_db() -> None:
         await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS club_id BIGSERIAL")
         await conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_club_id_unique ON users(club_id)")
         await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS last_daily_bonus DATE")
+        await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS premium_until TIMESTAMPTZ")
         await conn.execute("""CREATE TABLE IF NOT EXISTS clans (id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL, leader_id BIGINT NOT NULL REFERENCES users(telegram_id), treasury BIGINT NOT NULL DEFAULT 0, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())""")
         await conn.execute("""CREATE TABLE IF NOT EXISTS clan_members (clan_id BIGINT NOT NULL REFERENCES clans(id) ON DELETE CASCADE, user_id BIGINT NOT NULL UNIQUE REFERENCES users(telegram_id) ON DELETE CASCADE, role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('leader','member')), joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY(clan_id,user_id))""")
         await conn.execute("""CREATE TABLE IF NOT EXISTS door_games (game_id TEXT PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES users(telegram_id), safe_door INTEGER NOT NULL CHECK (safe_door BETWEEN 0 AND 2), status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','won','lost')), created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())""")
@@ -170,7 +172,7 @@ async def get_user(user_id: int):
     assert pool is not None
     async with pool.acquire() as conn:
         return await conn.fetchrow(
-            "SELECT telegram_id, club_id, username, display_name, balance, created_at FROM users WHERE telegram_id=$1",
+            "SELECT telegram_id, club_id, username, display_name, balance, created_at, premium_until FROM users WHERE telegram_id=$1",
             user_id,
         )
 
@@ -254,6 +256,7 @@ def star_shop_keyboard() -> InlineKeyboardMarkup:
             text=f"⭐ {product['title']} — {product['stars']} Stars",
             callback_data=f"star_buy:{code}",
         )])
+    rows.append([InlineKeyboardButton(text="👑 Премиум 25 дней — 25 Stars", callback_data="star_buy:premium_25d")])
     rows.append([InlineKeyboardButton(text="💷 Пополнить BC", callback_data="bc_shop")])
     rows.append([InlineKeyboardButton(text="⬅️ Главное меню", callback_data="home")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -325,7 +328,7 @@ async def pre_checkout_handler(query: PreCheckoutQuery) -> None:
         already_owned = await conn.fetchval(
             "SELECT 1 FROM star_purchases WHERE user_id=$1 AND product_code=$2",
             query.from_user.id, code,
-        )
+        ) if code != "premium_25d" else None
     if not accepted:
         await query.answer(ok=False, error_message="Сначала прими обновлённые условия магазина.")
         return
