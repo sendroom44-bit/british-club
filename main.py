@@ -11,7 +11,7 @@ from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.filters import Command, CommandStart
 from mines_game import start_mines, pick_mine
-from club_features import handle_club_text, start_door_game, pick_door
+from club_features import handle_club_text, start_door_game, pick_door, claim_daily_bonus
 
 from aiogram.types import (
     CallbackQuery,
@@ -155,6 +155,9 @@ def main_menu() -> InlineKeyboardMarkup:
         [
             InlineKeyboardButton(text="🎮 Мини-игры", callback_data="games"),
             InlineKeyboardButton(text="⭐ Магазин", callback_data="star_shop"),
+        ],
+        [
+            InlineKeyboardButton(text="🎁 Ежедневный бонус", callback_data="bonus_claim"),
         ],
         [
             InlineKeyboardButton(text="🗺 Кланы", callback_data="clans_help"),
@@ -644,6 +647,8 @@ async def callback_router(callback: CallbackQuery) -> None:
         await start_door_game(callback, pool)
     elif data.startswith("door:"):
         await pick_door(callback, pool)
+    elif data == "bonus_claim":
+        await claim_daily_bonus(callback, pool)
     elif data == "clans_help":
         await callback.message.answer("🗺 <b>Кланы BRITISH CLUB</b>\nСоздать: <code>/clan_create Название</code>\nСписок: /clans\nВступить: <code>/clan_join ID</code>\nПрофиль клана и казна: /clan\nБонус: /bonus\nПереводы: <code>П сумма ID</code> или ответом на сообщение: <code>П сумма</code>\nТвой ID: /id")
         await callback.answer()
@@ -835,7 +840,7 @@ def main() -> None:
     dp.message.register(terms_handler, Command("terms"))
     dp.callback_query.register(support_callback, F.data == "support")
     dp.callback_query.register(admin_reply_callback, F.data.startswith("reply:"))
-    dp.callback_query.register(callback_router, F.data.in_({"balance", "profile", "games", "game_doors", "clans_help", "game_quiz", "quiz_right", "quiz_wrong", "game_rps", "home", "admin_users", "admin_credit_users", "admin_stats", "star_shop", "star_terms_accept", "terms", "mines_start", "bc_shop"}) | F.data.startswith("mine:") | F.data.startswith("door:") | F.data.startswith("star_buy:") | F.data.startswith("bc_buy:") | F.data.startswith("rps_") | F.data.startswith("pick_user:") | F.data.startswith("credit_amount:"))
+    dp.callback_query.register(callback_router, F.data.in_({"balance", "profile", "games", "game_doors", "clans_help", "bonus_claim", "game_quiz", "quiz_right", "quiz_wrong", "game_rps", "home", "admin_users", "admin_credit_users", "admin_stats", "star_shop", "star_terms_accept", "terms", "mines_start", "bc_shop"}) | F.data.startswith("mine:") | F.data.startswith("door:") | F.data.startswith("star_buy:") | F.data.startswith("bc_buy:") | F.data.startswith("rps_") | F.data.startswith("pick_user:") | F.data.startswith("credit_amount:"))
     dp.message.register(successful_payment_handler, F.successful_payment)
     dp.pre_checkout_query.register(pre_checkout_handler)
     dp.message.register(text_router, F.text)
