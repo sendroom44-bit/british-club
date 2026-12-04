@@ -172,7 +172,7 @@ async def get_user(user_id: int):
     assert pool is not None
     async with pool.acquire() as conn:
         return await conn.fetchrow(
-            "SELECT telegram_id, club_id, username, display_name, balance, created_at, premium_until FROM users WHERE telegram_id=$1",
+            "SELECT telegram_id, club_id, username, display_name, balance, created_at, premium_until, premium_until > NOW() AS is_premium FROM users WHERE telegram_id=$1",
             user_id,
         )
 
@@ -230,6 +230,7 @@ async def profile_handler(message: Message) -> None:
     username = f"@{escape(user['username'])}" if user["username"] else "не указан"
     perks = await get_owned_perks(message.from_user.id)
     perks_text = ", ".join(escape(item) for item in perks) if perks else "пока нет"
+    premium_text = (f"👑 Премиум активен до: {user['premium_until'].strftime('%d.%m.%Y %H:%M UTC')}" if user["is_premium"] else "👑 Премиум: не активен")
     await message.answer(
         "👤 <b>Профиль BRITISH CLUB</b>\n"
         f"Имя: {escape(user['display_name'])}\n"
@@ -237,6 +238,7 @@ async def profile_handler(message: Message) -> None:
         f"Клубный ID: <code>{user['club_id']}</code>\n"
         f"Telegram ID: <code>{user['telegram_id']}</code>\n"
         f"Баланс: <b>{user['balance']:,} BC</b>\n"
+        f"{premium_text}\n"
         f"Покупки ⭐: {perks_text}".replace(",", " ")
     )
 
@@ -677,8 +679,16 @@ async def callback_router(callback: CallbackQuery) -> None:
         await callback.message.answer("🧠 Столица Великобритании?", reply_markup=keyboard)
         await callback.answer()
     elif data == "quiz_right":
-        await callback.message.answer("✅ Верно! Это Лондон. Отличная работа.")
-        await callback.answer()
+        assert pool is not None
+        async with pool.acquire() as conn:
+            async with conn.transaction():
+                premium = await conn.fetchval("SELECT premium_until > NOW() FROM users WHERE telegram_id=$1", callback.from_user.id)
+                reward = 100 if premium else 50
+                await conn.execute("UPDATE users SET balance=balance+$1 WHERE telegram_id=$2", reward, callback.from_user.id)
+                await conn.execute("INSERT INTO wallet_transactions (user_id, amount, reason) VALUES ($1, $2, 'Верный ответ в викторине')", callback.from_user.id, reward)
+                balance_after = await conn.fetchval("SELECT balance FROM users WHERE telegram_id=$1", callback.from_user.id)
+        await callback.message.answer(f"✅ Верно! Это Лондон. +{reward} BC.\n💷 Баланс: <b>{balance_after:,} BC</b>".replace(",", " "))
+        await callback.answer("+" + str(reward) + " BC")
     elif data == "quiz_wrong":
         assert pool is not None
         async with pool.acquire() as conn:
@@ -718,6 +728,7 @@ async def callback_router(callback: CallbackQuery) -> None:
         choices = {"rps_rock": "Камень", "rps_paper": "Бумага", "rps_scissors": "Ножницы"}
         bot_choice = random.choice(list(choices))
         user_choice = data
+        reward = 0
         if user_choice == bot_choice:
             result = "Ничья!"
             penalty = 0
@@ -727,6 +738,14 @@ async def callback_router(callback: CallbackQuery) -> None:
         }:
             result = "Ты выиграл раунд!"
             penalty = 0
+            assert pool is not None
+            async with pool.acquire() as conn:
+                async with conn.transaction():
+                    premium = await conn.fetchval("SELECT premium_until > NOW() FROM users WHERE telegram_id=$1", callback.from_user.id)
+                    reward = 100 if premium else 50
+                    await conn.execute("UPDATE users SET balance=balance+$1 WHERE telegram_id=$2", reward, callback.from_user.id)
+                    await conn.execute("INSERT INTO wallet_transactions (user_id, amount, reason) VALUES ($1, $2, 'Победа в Камень, ножницы, бумага')", callback.from_user.id, reward)
+                    balance_after = await conn.fetchval("SELECT balance FROM users WHERE telegram_id=$1", callback.from_user.id)
         else:
             result = "В этот раз победил бот."
             assert pool is not None
@@ -751,8 +770,10 @@ async def callback_router(callback: CallbackQuery) -> None:
                     balance_after = balance_before - penalty
         if penalty:
             extra = f"\\n❌ Списано {penalty} BC.\\n💷 Баланс: <b>{balance_after:,} BC</b>".replace(",", " ")
+        elif reward:
+            extra = f"\\n💷 Начислено +{reward} BC. Баланс: <b>{balance_after:,} BC</b>".replace(",", " ")
         else:
-            extra = "\\n💷 Ничья или победа — списания нет."
+            extra = "\\n💷 Ничья — баланс не изменился."
         await callback.message.answer(f"Ты: {choices[user_choice]}\\nБот: {choices[bot_choice]}\\n{result}{extra}")
         await callback.answer("−100 BC" if penalty else "Готово")
     elif data == "home":
