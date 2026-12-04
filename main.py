@@ -781,7 +781,7 @@ async def callback_router(callback: CallbackQuery) -> None:
         async with pool.acquire() as conn:
             async with conn.transaction():
                 premium = await conn.fetchval("SELECT premium_until > NOW() FROM users WHERE telegram_id=$1", callback.from_user.id)
-                reward = 100 if premium else 50
+                reward = 140 if premium else 70
                 await conn.execute("UPDATE users SET balance=balance+$1 WHERE telegram_id=$2", reward, callback.from_user.id)
                 await conn.execute("INSERT INTO wallet_transactions (user_id, amount, reason) VALUES ($1, $2, 'Верный ответ в викторине')", callback.from_user.id, reward)
                 balance_after = await conn.fetchval("SELECT balance FROM users WHERE telegram_id=$1", callback.from_user.id)
@@ -840,7 +840,7 @@ async def callback_router(callback: CallbackQuery) -> None:
             async with pool.acquire() as conn:
                 async with conn.transaction():
                     premium = await conn.fetchval("SELECT premium_until > NOW() FROM users WHERE telegram_id=$1", callback.from_user.id)
-                    reward = 100 if premium else 50
+                    reward = 140 if premium else 70
                     await conn.execute("UPDATE users SET balance=balance+$1 WHERE telegram_id=$2", reward, callback.from_user.id)
                     await conn.execute("INSERT INTO wallet_transactions (user_id, amount, reason) VALUES ($1, $2, 'Победа в Камень, ножницы, бумага')", callback.from_user.id, reward)
                     balance_after = await conn.fetchval("SELECT balance FROM users WHERE telegram_id=$1", callback.from_user.id)
