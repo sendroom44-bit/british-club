@@ -234,7 +234,7 @@ async def start_door_game(callback: CallbackQuery, pool) -> None:
         InlineKeyboardButton(text="🚪 Дверь 2", callback_data=f"door:{game_id}:1"),
         InlineKeyboardButton(text="🚪 Дверь 3", callback_data=f"door:{game_id}:2"),
     ]])
-    await callback.message.answer("🗝 <b>ТРИ ДВЕРИ</b>\nЗа одной дверью спрятан приз. Выбери одну.\nПобеда: +25 BC. Ошибка завершает раунд, BC не списываются.", reply_markup=keyboard)
+    await callback.message.answer("🗝 <b>ТРИ ДВЕРИ</b>\nЗа одной дверью спрятан приз. Выбери одну.\nПобеда: +25 BC. Проигрыш: −100 BC.", reply_markup=keyboard)
     await callback.answer("Выбирай дверь!")
 
 
@@ -261,8 +261,20 @@ async def pick_door(callback: CallbackQuery, pool) -> None:
             if won:
                 await conn.execute("UPDATE users SET balance=balance+25 WHERE telegram_id=$1", callback.from_user.id)
                 await conn.execute("INSERT INTO wallet_transactions(user_id,amount,reason) VALUES($1,25,'Победа в игре Три двери')", callback.from_user.id)
+                penalty = 0
+            else:
+                current_balance = await conn.fetchval(
+                    "SELECT balance FROM users WHERE telegram_id=$1 FOR UPDATE", callback.from_user.id
+                )
+                penalty = min(100, current_balance)
+                if penalty:
+                    await conn.execute("UPDATE users SET balance=balance-$1 WHERE telegram_id=$2", penalty, callback.from_user.id)
+                    await conn.execute(
+                        "INSERT INTO wallet_transactions(user_id,amount,reason) VALUES($1,$2,$3)",
+                        callback.from_user.id, -penalty, "Проигрыш в мини-игре «Три двери»",
+                    )
             balance = await conn.fetchval("SELECT balance FROM users WHERE telegram_id=$1", callback.from_user.id)
-    result = "🎉 <b>Ты нашёл приз!</b> +25 BC." if won else "🚫 <b>Неудача!</b> За этой дверью ничего не было."
+    result = "🎉 <b>Ты нашёл приз!</b> +25 BC." if won else f"🚫 <b>Неудача!</b> Списано {penalty} BC."
     await callback.message.edit_text(f"🗝 <b>ТРИ ДВЕРИ — РАУНД ЗАВЕРШЁН</b>\n{result}\n💷 Баланс: <b>{_fmt(balance)} BC</b>", reply_markup=InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="🔄 Ещё раз", callback_data="game_doors")],
         [InlineKeyboardButton(text="⬅️ Мини-игры", callback_data="games")],
