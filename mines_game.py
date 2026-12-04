@@ -83,7 +83,8 @@ async def pick_mine(callback: CallbackQuery, pool: asyncpg.Pool) -> None:
                 'SELECT balance FROM users WHERE telegram_id=$1 FOR UPDATE',
                 callback.from_user.id
             )
-            delta = -min(100, current_balance) if lost else 30
+            premium = await conn.fetchval("SELECT premium_until > NOW() FROM users WHERE telegram_id=$1", callback.from_user.id)
+            delta = -min(50 if premium else 100, current_balance) if lost else (60 if premium else 30)
             await conn.execute(
                 'UPDATE mines_games SET status=$1 WHERE game_id=$2',
                 'lost' if lost else 'won', game_id
@@ -112,7 +113,7 @@ async def pick_mine(callback: CallbackQuery, pool: asyncpg.Pool) -> None:
             else:
                 line.append('⬜')
         rows.append(' '.join(line))
-    outcome = f'💥 <b>Попалась мина!</b> С баланса списано {abs(delta)} BC.' if lost else '🎉 <b>Победа!</b> На баланс начислено 30 BC.'
+    outcome = f'💥 <b>Попалась мина!</b> С баланса списано {abs(delta)} BC.' if lost else f'🎉 <b>Победа!</b> На баланс начислено {delta} BC.'
     await callback.message.edit_text(
         '💣 <b>МИНЫ — РАУНД ЗАВЕРШЁН</b>\\n\\n'
         + outcome + '\\n\\n<code>' + '\\n'.join(rows) + '</code>\\n\\n'
