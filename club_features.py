@@ -20,7 +20,7 @@ async def handle_club_text(message: Message, pool) -> bool:
         async with pool.acquire() as conn:
             async with conn.transaction():
                 row = await conn.fetchrow(
-                    "SELECT balance, last_daily_bonus FROM users WHERE telegram_id=$1 FOR UPDATE",
+                    "SELECT balance, last_daily_bonus, premium_until > NOW() AS is_premium FROM users WHERE telegram_id=$1 FOR UPDATE",
                     sender_id,
                 )
                 if row is None:
@@ -30,16 +30,17 @@ async def handle_club_text(message: Message, pool) -> bool:
                 if row["last_daily_bonus"] == today:
                     await message.answer("🎁 Ты уже забрал сегодняшний бонус. Возвращайся завтра!")
                     return True
+                reward = 1500 if row["is_premium"] else 500
                 await conn.execute(
-                    "UPDATE users SET balance=balance+500, last_daily_bonus=$1 WHERE telegram_id=$2",
-                    today, sender_id,
+                    "UPDATE users SET balance=balance+$1, last_daily_bonus=$2 WHERE telegram_id=$3",
+                    reward, today, sender_id,
                 )
                 await conn.execute(
-                    "INSERT INTO wallet_transactions (user_id, amount, reason) VALUES ($1,500,'Ежедневный бонус')",
-                    sender_id,
+                    "INSERT INTO wallet_transactions (user_id, amount, reason) VALUES ($1,$2,'Ежедневный бонус')",
+                    sender_id, reward,
                 )
-                balance = row["balance"] + 500
-        await message.answer(f"🎁 Ежедневный бонус получен: <b>+500 BC</b>!\n💷 Баланс: <b>{_fmt(balance)} BC</b>")
+                balance = row["balance"] + reward
+        await message.answer(f"🎁 Ежедневный бонус получен: <b>+{_fmt(reward)} BC</b>!\n💷 Баланс: <b>{_fmt(balance)} BC</b>")
         return True
 
     if text in {"/id", "мой id", "айди"}:
@@ -234,7 +235,9 @@ async def start_door_game(callback: CallbackQuery, pool) -> None:
         InlineKeyboardButton(text="🚪 Дверь 2", callback_data=f"door:{game_id}:1"),
         InlineKeyboardButton(text="🚪 Дверь 3", callback_data=f"door:{game_id}:2"),
     ]])
-    await callback.message.answer("🗝 <b>ТРИ ДВЕРИ</b>\nЗа одной дверью спрятан приз. Выбери одну.\nПобеда: +25 BC. Проигрыш: −100 BC.", reply_markup=keyboard)
+    async with pool.acquire() as conn:
+        premium = await conn.fetchval("SELECT premium_until > NOW() FROM users WHERE telegram_id=$1", callback.from_user.id)
+    await callback.message.answer("🗝 <b>ТРИ ДВЕРИ</b>\nЗа одной дверью спрятан приз. Выбери одну.\nПобеда: +"+("50" if premium else "25")+" BC. Проигрыш: −"+("50" if premium else "100")+" BC.", reply_markup=keyboard)
     await callback.answer("Выбирай дверь!")
 
 
@@ -258,15 +261,17 @@ async def pick_door(callback: CallbackQuery, pool) -> None:
                 return
             won = choice == game["safe_door"]
             await conn.execute("UPDATE door_games SET status=$1 WHERE game_id=$2", "won" if won else "lost", game_id)
+            premium = await conn.fetchval("SELECT premium_until > NOW() FROM users WHERE telegram_id=$1", callback.from_user.id)
             if won:
-                await conn.execute("UPDATE users SET balance=balance+25 WHERE telegram_id=$1", callback.from_user.id)
-                await conn.execute("INSERT INTO wallet_transactions(user_id,amount,reason) VALUES($1,25,'Победа в игре Три двери')", callback.from_user.id)
+                reward = 50 if premium else 25
+                await conn.execute("UPDATE users SET balance=balance+$1 WHERE telegram_id=$2", reward, callback.from_user.id)
+                await conn.execute("INSERT INTO wallet_transactions(user_id,amount,reason) VALUES($1,$2,'Победа в игре Три двери')", callback.from_user.id, reward)
                 penalty = 0
             else:
                 current_balance = await conn.fetchval(
                     "SELECT balance FROM users WHERE telegram_id=$1 FOR UPDATE", callback.from_user.id
                 )
-                penalty = min(100, current_balance)
+                penalty = min(50 if premium else 100, current_balance)
                 if penalty:
                     await conn.execute("UPDATE users SET balance=balance-$1 WHERE telegram_id=$2", penalty, callback.from_user.id)
                     await conn.execute(
@@ -274,7 +279,7 @@ async def pick_door(callback: CallbackQuery, pool) -> None:
                         callback.from_user.id, -penalty, "Проигрыш в мини-игре «Три двери»",
                     )
             balance = await conn.fetchval("SELECT balance FROM users WHERE telegram_id=$1", callback.from_user.id)
-    result = "🎉 <b>Ты нашёл приз!</b> +25 BC." if won else f"🚫 <b>Неудача!</b> Списано {penalty} BC."
+    result = f"🎉 <b>Ты нашёл приз!</b> +{reward} BC." if won else f"🚫 <b>Неудача!</b> Списано {penalty} BC."
     await callback.message.edit_text(f"🗝 <b>ТРИ ДВЕРИ — РАУНД ЗАВЕРШЁН</b>\n{result}\n💷 Баланс: <b>{_fmt(balance)} BC</b>", reply_markup=InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="🔄 Ещё раз", callback_data="game_doors")],
         [InlineKeyboardButton(text="⬅️ Мини-игры", callback_data="games")],
@@ -288,7 +293,7 @@ async def claim_daily_bonus(callback: CallbackQuery, pool) -> None:
         return
     async with pool.acquire() as conn:
         async with conn.transaction():
-            row = await conn.fetchrow("SELECT balance,last_daily_bonus FROM users WHERE telegram_id=$1 FOR UPDATE", callback.from_user.id)
+            row = await conn.fetchrow("SELECT balance,last_daily_bonus,premium_until > NOW() AS is_premium FROM users WHERE telegram_id=$1 FOR UPDATE", callback.from_user.id)
             if row is None:
                 await callback.answer("Сначала отправь /start.", show_alert=True)
                 return
@@ -296,8 +301,9 @@ async def claim_daily_bonus(callback: CallbackQuery, pool) -> None:
             if row["last_daily_bonus"] == today:
                 await callback.answer("Сегодняшний бонус уже получен.", show_alert=True)
                 return
-            await conn.execute("UPDATE users SET balance=balance+500,last_daily_bonus=$1 WHERE telegram_id=$2", today, callback.from_user.id)
-            await conn.execute("INSERT INTO wallet_transactions(user_id,amount,reason) VALUES($1,500,'Ежедневный бонус')", callback.from_user.id)
-            balance = row["balance"] + 500
-    await callback.message.answer(f"🎁 Ежедневный бонус: <b>+500 BC</b>!\n💷 Баланс: <b>{_fmt(balance)} BC</b>")
+            reward = 1500 if row["is_premium"] else 500
+            await conn.execute("UPDATE users SET balance=balance+$1,last_daily_bonus=$2 WHERE telegram_id=$3", reward, today, callback.from_user.id)
+            await conn.execute("INSERT INTO wallet_transactions(user_id,amount,reason) VALUES($1,$2,'Ежедневный бонус')", callback.from_user.id, reward)
+            balance = row["balance"] + reward
+    await callback.message.answer(f"🎁 Ежедневный бонус: <b>+{_fmt(reward)} BC</b>!\n💷 Баланс: <b>{_fmt(balance)} BC</b>")
     await callback.answer("Бонус получен!")
