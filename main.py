@@ -167,7 +167,7 @@ async def get_user(user_id: int):
     assert pool is not None
     async with pool.acquire() as conn:
         return await conn.fetchrow(
-            "SELECT telegram_id, username, display_name, balance, created_at FROM users WHERE telegram_id=$1",
+            "SELECT telegram_id, club_id, username, display_name, balance, created_at FROM users WHERE telegram_id=$1",
             user_id,
         )
 
@@ -229,6 +229,7 @@ async def profile_handler(message: Message) -> None:
         "👤 <b>Профиль BRITISH CLUB</b>\n"
         f"Имя: {escape(user['display_name'])}\n"
         f"Username: {username}\n"
+        f"Клубный ID: <code>{user['club_id']}</code>\n"
         f"Telegram ID: <code>{user['telegram_id']}</code>\n"
         f"Баланс: <b>{user['balance']:,} BC</b>\n"
         f"Покупки ⭐: {perks_text}".replace(",", " ")
@@ -770,7 +771,8 @@ async def callback_router(callback: CallbackQuery) -> None:
             perks_text = ", ".join(escape(item) for item in perks) if perks else "пока нет"
             await callback.message.answer(
                 f"👤 {escape(user['display_name'])}\n"
-                f"ID: <code>{user['telegram_id']}</code>\n"
+                f"Клубный ID: <code>{user['club_id']}</code>\n"
+                f"Telegram ID: <code>{user['telegram_id']}</code>\n"
                 f"Баланс: <b>{user['balance']:,} BC</b>\n"
                 f"Покупки ⭐: {perks_text}".replace(",", " ")
             )
