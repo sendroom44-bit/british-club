@@ -1,5 +1,7 @@
 import logging
 import os
+import asyncio
+import random
 import secrets
 import hmac
 from html import escape
@@ -119,6 +121,15 @@ async def init_db() -> None:
             )
         """)
         await conn.execute("""
+            CREATE TABLE IF NOT EXISTS roulette_spins (
+                id BIGSERIAL PRIMARY KEY,
+                user_id BIGINT NOT NULL REFERENCES users(telegram_id),
+                number INTEGER NOT NULL CHECK (number BETWEEN 0 AND 36),
+                color TEXT NOT NULL CHECK (color IN ('red','black','blue')),
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        """)
+        await conn.execute("""
             CREATE TABLE IF NOT EXISTS bc_topups (
                 id BIGSERIAL PRIMARY KEY,
                 user_id BIGINT NOT NULL REFERENCES users(telegram_id),
@@ -146,6 +157,29 @@ async def register_user(message: Message) -> None:
             SET username = EXCLUDED.username,
                 display_name = EXCLUDED.display_name
         """, user.id, user.username, display_name)
+
+
+def roulette_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🎡 Крутить рулетку", callback_data="roulette_spin")],
+        [
+            InlineKeyboardButton(text="💷 Баланс", callback_data="balance"),
+            InlineKeyboardButton(text="🎮 Игры", callback_data="games"),
+            InlineKeyboardButton(text="⭐ Магазин", callback_data="star_shop"),
+        ],
+        [InlineKeyboardButton(text="⬅️ Главное меню", callback_data="home")],
+    ])
+
+
+def section_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text="💷 Баланс", callback_data="balance"),
+            InlineKeyboardButton(text="🎮 Игры", callback_data="games"),
+            InlineKeyboardButton(text="⭐ Магазин", callback_data="star_shop"),
+        ],
+        [InlineKeyboardButton(text="⬅️ Главное меню", callback_data="home")],
+    ])
 
 
 def main_menu() -> InlineKeyboardMarkup:
@@ -589,6 +623,65 @@ async def credit_handler(message: Message) -> None:
         log.info("Could not notify user %s", target_id)
 
 
+async def show_roulette(callback: CallbackQuery) -> None:
+    assert pool is not None
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            "SELECT number, color FROM roulette_spins WHERE user_id=$1 ORDER BY id DESC LIMIT 10",
+            callback.from_user.id,
+        )
+    symbols = {"red": "🔴", "black": "⚫", "blue": "🔵"}
+    history = " · ".join(f"{symbols[row['color']]} {row['number']}" for row in rows) or "пока нет"
+    await callback.message.edit_text(
+        "🎡 <b>Европейская рулетка BRITISH CLUB</b>\\n"
+        "37 чисел: 0–36. Вместо зелёного сектора — синий.\\n"
+        "Бесплатная демонстрация: без ставок, призов и изменения BC.\\n\\n"
+        f"<b>Последние результаты:</b>\\n{history}",
+        reply_markup=roulette_keyboard(),
+    )
+    await callback.answer()
+
+
+async def spin_roulette(callback: CallbackQuery) -> None:
+    if callback.message is None:
+        await callback.answer()
+        return
+    await callback.answer("Колесо вращается…")
+    frames = ["🎡  ⚪⚫🔴🔵", "🎡  🔴🔵⚫🔴", "🎡  ⚫🔴🔵⚫", "🎡  🔵⚫🔴🔵"]
+    for frame in frames:
+        try:
+            await callback.message.edit_text(f"{frame}\\n<b>Рулетка вращается…</b>", reply_markup=roulette_keyboard())
+        except Exception:
+            pass
+        await asyncio.sleep(0.35)
+    number = random.randint(0, 36)
+    if number == 0:
+        color = "blue"
+    else:
+        red_numbers = {1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36}
+        color = "red" if number in red_numbers else "black"
+    labels = {"red": "🔴 Красное", "black": "⚫ Чёрное", "blue": "🔵 Синее"}
+    assert pool is not None
+    async with pool.acquire() as conn:
+        await conn.execute(
+            "INSERT INTO roulette_spins (user_id, number, color) VALUES ($1, $2, $3)",
+            callback.from_user.id, number, color,
+        )
+        rows = await conn.fetch(
+            "SELECT number, color FROM roulette_spins WHERE user_id=$1 ORDER BY id DESC LIMIT 10",
+            callback.from_user.id,
+        )
+    symbols = {"red": "🔴", "black": "⚫", "blue": "🔵"}
+    history = " · ".join(f"{symbols[row['color']]} {row['number']}" for row in rows)
+    await callback.message.edit_text(
+        "🎡 <b>Рулетка остановилась!</b>\\n\\n"
+        f"<b>{number} — {labels[color]}</b>\\n\\n"
+        "BC не списаны и не начислены.\\n"
+        f"<b>Последние результаты:</b>\\n{history}",
+        reply_markup=roulette_keyboard(),
+    )
+
+
 async def callback_router(callback: CallbackQuery) -> None:
     data = callback.data or ""
     if data == "terms":
@@ -601,7 +694,7 @@ async def callback_router(callback: CallbackQuery) -> None:
         )
         await callback.answer()
     elif data == "star_shop":
-        await callback.message.answer(
+        await callback.message.edit_text(
             "⭐ <b>Магазин BRITISH CLUB</b>\\n"
             "Выбери цифровое украшение профиля или пополни баланс BC:",
             reply_markup=star_shop_keyboard(),
@@ -655,7 +748,12 @@ async def callback_router(callback: CallbackQuery) -> None:
             [InlineKeyboardButton(text="🗝 Три двери", callback_data="game_doors")],
             [InlineKeyboardButton(text="⬅️ Главное меню", callback_data="home")],
         ])
-        await callback.message.answer("🎮 <b>Мини-игры</b>\\nВыбери игру кнопкой:", reply_markup=keyboard)
+        keyboard.inline_keyboard.append([InlineKeyboardButton(text="🎡 Рулетка", callback_data="roulette")])
+        keyboard.inline_keyboard.append([
+            InlineKeyboardButton(text="💷 Баланс", callback_data="balance"),
+            InlineKeyboardButton(text="⭐ Магазин", callback_data="star_shop"),
+        ])
+        await callback.message.edit_text("🎮 <b>Мини-игры</b>\\nВыбери игру кнопкой:", reply_markup=keyboard)
         await callback.answer()
     elif data == "mines_start":
         await start_mines(callback, pool)
@@ -776,8 +874,12 @@ async def callback_router(callback: CallbackQuery) -> None:
             extra = "\\n💷 Ничья — баланс не изменился."
         await callback.message.answer(f"Ты: {choices[user_choice]}\\nБот: {choices[bot_choice]}\\n{result}{extra}")
         await callback.answer(f"−{penalty} BC" if penalty else (f"+{reward} BC" if reward else "Ничья"))
+    elif data == "roulette":
+        await show_roulette(callback)
+    elif data == "roulette_spin":
+        await spin_roulette(callback)
     elif data == "home":
-        await callback.message.answer("🇬🇧 <b>BRITISH CLUB</b>", reply_markup=main_menu())
+        await callback.message.edit_text("🇬🇧 <b>BRITISH CLUB</b>\\nВыбери нужный раздел:", reply_markup=main_menu())
         await callback.answer()
     elif data in {"admin_users", "admin_credit_users"}:
         if callback.from_user.id not in ADMIN_IDS:
@@ -851,7 +953,10 @@ async def callback_router(callback: CallbackQuery) -> None:
     elif callback.data == "balance":
         user = await get_user(callback.from_user.id)
         if user:
-            await callback.message.answer(f"💷 Баланс: <b>{user['balance']:,} BC</b>".replace(",", " "))
+            await callback.message.edit_text(
+                f"💷 <b>Твой баланс</b>\\n{user['balance']:,} BC".replace(",", " "),
+                reply_markup=section_keyboard(),
+            )
         await callback.answer()
     elif callback.data == "profile":
         user = await get_user(callback.from_user.id)
@@ -924,7 +1029,7 @@ def main() -> None:
     dp.message.register(terms_handler, Command("terms"))
     dp.callback_query.register(support_callback, F.data == "support")
     dp.callback_query.register(admin_reply_callback, F.data.startswith("reply:"))
-    dp.callback_query.register(callback_router, F.data.in_({"balance", "profile", "games", "game_doors", "clans_help", "bonus_claim", "game_quiz", "quiz_right", "quiz_wrong", "game_rps", "home", "admin_users", "admin_credit_users", "admin_stats", "star_shop", "star_terms_accept", "terms", "mines_start", "bc_shop"}) | F.data.startswith("mine:") | F.data.startswith("door:") | F.data.startswith("star_buy:") | F.data.startswith("bc_buy:") | F.data.startswith("rps_") | F.data.startswith("pick_user:") | F.data.startswith("credit_amount:"))
+    dp.callback_query.register(callback_router, F.data.in_({"balance", "profile", "games", "game_doors", "clans_help", "bonus_claim", "game_quiz", "quiz_right", "quiz_wrong", "game_rps", "home", "roulette", "roulette_spin", "admin_users", "admin_credit_users", "admin_stats", "star_shop", "star_terms_accept", "terms", "mines_start", "bc_shop"}) | F.data.startswith("mine:") | F.data.startswith("door:") | F.data.startswith("star_buy:") | F.data.startswith("bc_buy:") | F.data.startswith("rps_") | F.data.startswith("pick_user:") | F.data.startswith("credit_amount:"))
     dp.message.register(successful_payment_handler, F.successful_payment)
     dp.pre_checkout_query.register(pre_checkout_handler)
     dp.message.register(text_router, F.text)
