@@ -36,7 +36,7 @@ async def start_mines(callback: CallbackQuery, pool: asyncpg.Pool) -> None:
         )
     msg = await callback.message.answer(
         '💣 <b>МИНЫ</b>\\nПоле 5×5, внутри спрятано 5 мин.\\n'
-        'Нажми на одну клетку. Безопасная клетка: <b>+30 BC</b>. Мина: <b>−15 BC</b>.\\n\\n'
+        'Нажми на одну клетку. Безопасная клетка: <b>+30 BC</b>. Мина: <b>−100 BC</b>.\\n\\n'
         f'💷 Твой баланс: <b>{balance:,} BC</b>\\n'
         'Игра бесплатная: за начало раунда BC не списываются.',
         reply_markup=board_keyboard(game_id)
@@ -83,7 +83,7 @@ async def pick_mine(callback: CallbackQuery, pool: asyncpg.Pool) -> None:
                 'SELECT balance FROM users WHERE telegram_id=$1 FOR UPDATE',
                 callback.from_user.id
             )
-            delta = -min(15, current_balance) if lost else 30
+            delta = -min(100, current_balance) if lost else 30
             await conn.execute(
                 'UPDATE mines_games SET status=$1 WHERE game_id=$2',
                 'lost' if lost else 'won', game_id
@@ -94,7 +94,7 @@ async def pick_mine(callback: CallbackQuery, pool: asyncpg.Pool) -> None:
             )
             await conn.execute(
                 'INSERT INTO wallet_transactions (user_id, amount, reason) VALUES ($1,$2,$3)',
-                callback.from_user.id, delta, 'Игра «Мины»'
+                callback.from_user.id, delta, 'Проигрыш в мини-игре «Мины»'
             )
             balance = await conn.fetchval(
                 'SELECT balance FROM users WHERE telegram_id=$1',
