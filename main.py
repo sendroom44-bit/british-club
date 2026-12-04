@@ -714,7 +714,7 @@ async def callback_router(callback: CallbackQuery) -> None:
             f"Не совсем. Правильный ответ — Лондон.\\n"
             f"❌ Списано {penalty} BC.\\n💷 Баланс: <b>{balance_after:,} BC</b>".replace(",", " ")
         )
-        await callback.answer("−100 BC")
+        await callback.answer(f"−{penalty} BC")
     elif data == "game_rps":
         keyboard = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="🪨 Камень", callback_data="rps_rock"),
