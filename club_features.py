@@ -237,7 +237,7 @@ async def start_door_game(callback: CallbackQuery, pool) -> None:
     ]])
     async with pool.acquire() as conn:
         premium = await conn.fetchval("SELECT premium_until > NOW() FROM users WHERE telegram_id=$1", callback.from_user.id)
-    await callback.message.answer("🗝 <b>ТРИ ДВЕРИ</b>\nЗа одной дверью спрятан приз. Выбери одну.\nПобеда: +"+("50" if premium else "25")+" BC. Проигрыш: −"+("50" if premium else "100")+" BC.", reply_markup=keyboard)
+    await callback.message.answer("🗝 <b>ТРИ ДВЕРИ</b>\nЗа одной дверью спрятан приз. Выбери одну.\nПобеда: +"+("140" if premium else "70")+" BC. Проигрыш: −"+("50" if premium else "100")+" BC.", reply_markup=keyboard)
     await callback.answer("Выбирай дверь!")
 
 
@@ -263,7 +263,7 @@ async def pick_door(callback: CallbackQuery, pool) -> None:
             await conn.execute("UPDATE door_games SET status=$1 WHERE game_id=$2", "won" if won else "lost", game_id)
             premium = await conn.fetchval("SELECT premium_until > NOW() FROM users WHERE telegram_id=$1", callback.from_user.id)
             if won:
-                reward = 50 if premium else 25
+                reward = 140 if premium else 70
                 await conn.execute("UPDATE users SET balance=balance+$1 WHERE telegram_id=$2", reward, callback.from_user.id)
                 await conn.execute("INSERT INTO wallet_transactions(user_id,amount,reason) VALUES($1,$2,'Победа в игре Три двери')", callback.from_user.id, reward)
                 penalty = 0
