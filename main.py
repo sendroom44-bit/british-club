@@ -666,8 +666,30 @@ async def callback_router(callback: CallbackQuery) -> None:
         await callback.message.answer("✅ Верно! Это Лондон. Отличная работа.")
         await callback.answer()
     elif data == "quiz_wrong":
-        await callback.message.answer("Не совсем. Правильный ответ — Лондон.")
-        await callback.answer()
+        assert pool is not None
+        async with pool.acquire() as conn:
+            async with conn.transaction():
+                balance_before = await conn.fetchval(
+                    "SELECT balance FROM users WHERE telegram_id=$1 FOR UPDATE",
+                    callback.from_user.id,
+                )
+                if balance_before is None:
+                    await callback.message.answer("Сначала отправь /start.")
+                    await callback.answer()
+                    return
+                penalty = min(100, balance_before)
+                if penalty:
+                    await conn.execute("UPDATE users SET balance=balance-$1 WHERE telegram_id=$2", penalty, callback.from_user.id)
+                    await conn.execute(
+                        "INSERT INTO wallet_transactions (user_id, amount, reason) VALUES ($1, $2, $3)",
+                        callback.from_user.id, -penalty, "Проигрыш в мини-игре «Викторина»",
+                    )
+                balance_after = balance_before - penalty
+        await callback.message.answer(
+            f"Не совсем. Правильный ответ — Лондон.\\n"
+            f"❌ Списано {penalty} BC.\\n💷 Баланс: <b>{balance_after:,} BC</b>".replace(",", " ")
+        )
+        await callback.answer("−100 BC")
     elif data == "game_rps":
         keyboard = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="🪨 Камень", callback_data="rps_rock"),
@@ -683,15 +705,40 @@ async def callback_router(callback: CallbackQuery) -> None:
         user_choice = data
         if user_choice == bot_choice:
             result = "Ничья!"
+            penalty = 0
         elif (user_choice, bot_choice) in {
             ("rps_rock", "rps_scissors"), ("rps_paper", "rps_rock"),
             ("rps_scissors", "rps_paper")
         }:
             result = "Ты выиграл раунд!"
+            penalty = 0
         else:
             result = "В этот раз победил бот."
-        await callback.message.answer(f"Ты: {choices[user_choice]}\\nБот: {choices[bot_choice]}\\n{result}")
-        await callback.answer()
+            assert pool is not None
+            async with pool.acquire() as conn:
+                async with conn.transaction():
+                    balance_before = await conn.fetchval(
+                        "SELECT balance FROM users WHERE telegram_id=$1 FOR UPDATE",
+                        callback.from_user.id,
+                    )
+                    if balance_before is None:
+                        await callback.message.answer("Сначала отправь /start.")
+                        await callback.answer()
+                        return
+                    penalty = min(100, balance_before)
+                    if penalty:
+                        await conn.execute("UPDATE users SET balance=balance-$1 WHERE telegram_id=$2", penalty, callback.from_user.id)
+                        await conn.execute(
+                            "INSERT INTO wallet_transactions (user_id, amount, reason) VALUES ($1, $2, $3)",
+                            callback.from_user.id, -penalty, "Проигрыш в мини-игре «Камень, ножницы, бумага»",
+                        )
+                    balance_after = balance_before - penalty
+        if penalty:
+            extra = f"\\n❌ Списано {penalty} BC.\\n💷 Баланс: <b>{balance_after:,} BC</b>".replace(",", " ")
+        else:
+            extra = "\\n💷 Ничья или победа — списания нет."
+        await callback.message.answer(f"Ты: {choices[user_choice]}\\nБот: {choices[bot_choice]}\\n{result}{extra}")
+        await callback.answer("−100 BC" if penalty else "Готово")
     elif data == "home":
         await callback.message.answer("🇬🇧 <b>BRITISH CLUB</b>", reply_markup=main_menu())
         await callback.answer()
