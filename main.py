@@ -47,6 +47,8 @@ if not ADMIN_IDS:
 pool: asyncpg.Pool | None = None
 reply_targets: dict[int, int] = {}
 credit_targets: dict[int, int] = {}
+roulette_choices: dict[int, str] = {}
+roulette_spinning: set[int] = set()
 
 # Digital, non-gambling perks. Telegram Stars are never converted into BC.
 STAR_PRODUCTS = {
@@ -159,16 +161,22 @@ async def register_user(message: Message) -> None:
         """, user.id, user.username, display_name)
 
 
-def roulette_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="🎡 Крутить рулетку", callback_data="roulette_spin")],
-        [
-            InlineKeyboardButton(text="💷 Баланс", callback_data="balance"),
-            InlineKeyboardButton(text="🎮 Игры", callback_data="games"),
-            InlineKeyboardButton(text="⭐ Магазин", callback_data="star_shop"),
-        ],
+def roulette_keyboard(selected: str | None = None, spinning: bool = False) -> InlineKeyboardMarkup:
+    colors = [("red", "🔴 Красное"), ("black", "⚫ Чёрное"), ("blue", "🔵 Синее")]
+    color_buttons = [InlineKeyboardButton(
+        text=("✅ " if selected == color else "") + label,
+        callback_data=f"roulette_pick:{color}",
+    ) for color, label in colors]
+    rows = [[color_buttons[0], color_buttons[1]], [color_buttons[2]]]
+    if selected and not spinning:
+        rows.append([InlineKeyboardButton(text="🎡 Крутить рулетку", callback_data="roulette_spin")])
+    rows.extend([
+        [InlineKeyboardButton(text="💷 Баланс", callback_data="balance"),
+         InlineKeyboardButton(text="🎮 Игры", callback_data="games"),
+         InlineKeyboardButton(text="⭐ Магазин", callback_data="star_shop")],
         [InlineKeyboardButton(text="⬅️ Главное меню", callback_data="home")],
     ])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def section_keyboard() -> InlineKeyboardMarkup:
@@ -632,12 +640,15 @@ async def show_roulette(callback: CallbackQuery) -> None:
         )
     symbols = {"red": "🔴", "black": "⚫", "blue": "🔵"}
     history = " · ".join(f"{symbols[row['color']]} {row['number']}" for row in rows) or "пока нет"
+    selected = roulette_choices.get(callback.from_user.id)
     await callback.message.edit_text(
-        "🎡 <b>Европейская рулетка BRITISH CLUB</b>\\n"
-        "37 чисел: 0–36. Вместо зелёного сектора — синий.\\n"
-        "Бесплатная демонстрация: без ставок, призов и изменения BC.\\n\\n"
+        "🎡 <b>Рулетка BRITISH CLUB</b>\\n"
+        "Выбери цвет, который выпадет.\\n"
+        "Обычный аккаунт: победа +70 BC, проигрыш −100 BC.\\n"
+        "Премиум: победа +140 BC, проигрыш −50 BC.\\n\\n"
+        f"Выбрано: <b>{symbols.get(selected, 'ничего')}</b>\\n\\n"
         f"<b>Последние результаты:</b>\\n{history}",
-        reply_markup=roulette_keyboard(),
+        reply_markup=roulette_keyboard(selected),
     )
     await callback.answer()
 
@@ -646,40 +657,83 @@ async def spin_roulette(callback: CallbackQuery) -> None:
     if callback.message is None:
         await callback.answer()
         return
+    user_id = callback.from_user.id
+    selected = roulette_choices.get(user_id)
+    if selected not in {"red", "black", "blue"}:
+        await callback.answer("Сначала выбери цвет.", show_alert=True)
+        return
+    if user_id in roulette_spinning:
+        await callback.answer("Колесо уже вращается.")
+        return
+    roulette_spinning.add(user_id)
     await callback.answer("Колесо вращается…")
     frames = ["🎡  ⚪⚫🔴🔵", "🎡  🔴🔵⚫🔴", "🎡  ⚫🔴🔵⚫", "🎡  🔵⚫🔴🔵"]
-    for frame in frames:
-        try:
-            await callback.message.edit_text(f"{frame}\\n<b>Рулетка вращается…</b>", reply_markup=roulette_keyboard())
-        except Exception:
-            pass
-        await asyncio.sleep(0.35)
-    number = random.randint(0, 36)
-    if number == 0:
-        color = "blue"
-    else:
-        red_numbers = {1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36}
-        color = "red" if number in red_numbers else "black"
-    labels = {"red": "🔴 Красное", "black": "⚫ Чёрное", "blue": "🔵 Синее"}
-    assert pool is not None
-    async with pool.acquire() as conn:
-        await conn.execute(
-            "INSERT INTO roulette_spins (user_id, number, color) VALUES ($1, $2, $3)",
-            callback.from_user.id, number, color,
+    try:
+        for frame in frames:
+            try:
+                await callback.message.edit_text(
+                    f"{frame}\\n<b>Рулетка вращается…</b>",
+                    reply_markup=roulette_keyboard(selected, spinning=True),
+                )
+            except Exception:
+                pass
+            await asyncio.sleep(0.35)
+        number = random.randint(0, 36)
+        if number == 0:
+            color = "blue"
+        else:
+            red_numbers = {1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36}
+            color = "red" if number in red_numbers else "black"
+        labels = {"red": "🔴 Красное", "black": "⚫ Чёрное", "blue": "🔵 Синее"}
+        symbols = {"red": "🔴", "black": "⚫", "blue": "🔵"}
+        assert pool is not None
+        async with pool.acquire() as conn:
+            async with conn.transaction():
+                balance_before = await conn.fetchval(
+                    "SELECT balance FROM users WHERE telegram_id=$1 FOR UPDATE", user_id
+                )
+                if balance_before is None:
+                    roulette_choices.pop(user_id, None)
+                    await callback.message.answer("Сначала отправь /start.")
+                    return
+                premium = await conn.fetchval(
+                    "SELECT premium_until > NOW() FROM users WHERE telegram_id=$1", user_id
+                )
+                won = color == selected
+                if won:
+                    delta = 140 if premium else 70
+                else:
+                    delta = -min(50 if premium else 100, balance_before)
+                if delta:
+                    await conn.execute("UPDATE users SET balance=balance+$1 WHERE telegram_id=$2", delta, user_id)
+                    reason = "Победа в рулетке" if won else "Проигрыш в рулетке"
+                    await conn.execute(
+                        "INSERT INTO wallet_transactions (user_id, amount, reason) VALUES ($1,$2,$3)",
+                        user_id, delta, reason,
+                    )
+                await conn.execute(
+                    "INSERT INTO roulette_spins (user_id, number, color) VALUES ($1,$2,$3)",
+                    user_id, number, color,
+                )
+                balance_after = await conn.fetchval("SELECT balance FROM users WHERE telegram_id=$1", user_id)
+                rows = await conn.fetch(
+                    "SELECT number, color FROM roulette_spins WHERE user_id=$1 ORDER BY id DESC LIMIT 10",
+                    user_id,
+                )
+        history = " · ".join(f"{symbols[row['color']]} {row['number']}" for row in rows)
+        outcome = f"🎉 Победа! Начислено +{delta} BC." if won else f"❌ Проигрыш. Списано {abs(delta)} BC."
+        await callback.message.edit_text(
+            "🎡 <b>Рулетка остановилась!</b>\\n\\n"
+            f"Выпало: <b>{number} — {labels[color]}</b>\\n"
+            f"Твой выбор: <b>{labels[selected]}</b>\\n"
+            f"{outcome}\\n"
+            f"💷 Баланс: <b>{balance_after:,} BC</b>\\n\\n"
+            f"<b>Последние результаты:</b>\\n{history}".replace(",", " "),
+            reply_markup=roulette_keyboard(),
         )
-        rows = await conn.fetch(
-            "SELECT number, color FROM roulette_spins WHERE user_id=$1 ORDER BY id DESC LIMIT 10",
-            callback.from_user.id,
-        )
-    symbols = {"red": "🔴", "black": "⚫", "blue": "🔵"}
-    history = " · ".join(f"{symbols[row['color']]} {row['number']}" for row in rows)
-    await callback.message.edit_text(
-        "🎡 <b>Рулетка остановилась!</b>\\n\\n"
-        f"<b>{number} — {labels[color]}</b>\\n\\n"
-        "BC не списаны и не начислены.\\n"
-        f"<b>Последние результаты:</b>\\n{history}",
-        reply_markup=roulette_keyboard(),
-    )
+        roulette_choices.pop(user_id, None)
+    finally:
+        roulette_spinning.discard(user_id)
 
 
 async def callback_router(callback: CallbackQuery) -> None:
@@ -876,6 +930,15 @@ async def callback_router(callback: CallbackQuery) -> None:
         await callback.answer(f"−{penalty} BC" if penalty else (f"+{reward} BC" if reward else "Ничья"))
     elif data == "roulette":
         await show_roulette(callback)
+    elif data.startswith("roulette_pick:"):
+        selected = data.split(":", 1)[1]
+        if selected not in {"red", "black", "blue"}:
+            await callback.answer("Неизвестный цвет.", show_alert=True)
+            return
+        roulette_choices[callback.from_user.id] = selected
+        symbols = {"red": "🔴 Красное", "black": "⚫ Чёрное", "blue": "🔵 Синее"}
+        await callback.message.edit_reply_markup(reply_markup=roulette_keyboard(selected))
+        await callback.answer(f"Выбрано: {symbols[selected]}")
     elif data == "roulette_spin":
         await spin_roulette(callback)
     elif data == "home":
@@ -1029,7 +1092,7 @@ def main() -> None:
     dp.message.register(terms_handler, Command("terms"))
     dp.callback_query.register(support_callback, F.data == "support")
     dp.callback_query.register(admin_reply_callback, F.data.startswith("reply:"))
-    dp.callback_query.register(callback_router, F.data.in_({"balance", "profile", "games", "game_doors", "clans_help", "bonus_claim", "game_quiz", "quiz_right", "quiz_wrong", "game_rps", "home", "roulette", "roulette_spin", "admin_users", "admin_credit_users", "admin_stats", "star_shop", "star_terms_accept", "terms", "mines_start", "bc_shop"}) | F.data.startswith("mine:") | F.data.startswith("door:") | F.data.startswith("star_buy:") | F.data.startswith("bc_buy:") | F.data.startswith("rps_") | F.data.startswith("pick_user:") | F.data.startswith("credit_amount:"))
+    dp.callback_query.register(callback_router, F.data.in_({"balance", "profile", "games", "game_doors", "clans_help", "bonus_claim", "game_quiz", "quiz_right", "quiz_wrong", "game_rps", "home", "roulette", "roulette_spin", "admin_users", "admin_credit_users", "admin_stats", "star_shop", "star_terms_accept", "terms", "mines_start", "bc_shop"}) | F.data.startswith("roulette_pick:") | F.data.startswith("mine:") | F.data.startswith("door:") | F.data.startswith("star_buy:") | F.data.startswith("bc_buy:") | F.data.startswith("rps_") | F.data.startswith("pick_user:") | F.data.startswith("credit_amount:"))
     dp.message.register(successful_payment_handler, F.successful_payment)
     dp.pre_checkout_query.register(pre_checkout_handler)
     dp.message.register(text_router, F.text)
