@@ -14,6 +14,7 @@ from aiogram.enums import ParseMode
 from aiogram.filters import Command, CommandStart
 from mines_game import start_mines, pick_mine
 from club_features import handle_club_text, start_door_game, pick_door, claim_daily_bonus
+from subscription_bonus import CHANNEL_URL, channel_bonus, is_channel_subscriber
 
 from aiogram.types import (
     CallbackQuery,
@@ -202,6 +203,10 @@ def main_menu() -> InlineKeyboardMarkup:
         ],
         [
             InlineKeyboardButton(text="🎁 Ежедневный бонус", callback_data="bonus_claim"),
+        ],
+        [
+            InlineKeyboardButton(text="📢 Подписка: +100 BC", url=CHANNEL_URL),
+            InlineKeyboardButton(text="🔄 Проверить", callback_data="check_subscription"),
         ],
         [
             InlineKeyboardButton(text="🗺 Кланы", callback_data="clans_help"),
@@ -701,7 +706,7 @@ async def spin_roulette(callback: CallbackQuery) -> None:
                 )
                 won = color == selected
                 if won:
-                    delta = 140 if premium else 70
+                    delta = (140 if premium else 70) + await channel_bonus(callback.bot, user_id)
                 else:
                     delta = -min(50 if premium else 100, balance_before)
                 if delta:
@@ -794,6 +799,12 @@ async def callback_router(callback: CallbackQuery) -> None:
             await send_bc_invoice(callback)
         else:
             await send_star_invoice(callback)
+    elif data == "check_subscription":
+        subscribed = await is_channel_subscriber(callback.bot, callback.from_user.id)
+        if subscribed:
+            await callback.answer("✅ Подписка подтверждена! К победам и бонусам добавляется +100 BC.", show_alert=True)
+        else:
+            await callback.answer("Подписка пока не найдена. Подпишись на канал и нажми «Проверить» ещё раз.", show_alert=True)
     elif data == "games":
         keyboard = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="🧠 Викторина", callback_data="game_quiz")],
@@ -835,7 +846,7 @@ async def callback_router(callback: CallbackQuery) -> None:
         async with pool.acquire() as conn:
             async with conn.transaction():
                 premium = await conn.fetchval("SELECT premium_until > NOW() FROM users WHERE telegram_id=$1", callback.from_user.id)
-                reward = 140 if premium else 70
+                reward = (140 if premium else 70) + await channel_bonus(callback.bot, callback.from_user.id)
                 await conn.execute("UPDATE users SET balance=balance+$1 WHERE telegram_id=$2", reward, callback.from_user.id)
                 await conn.execute("INSERT INTO wallet_transactions (user_id, amount, reason) VALUES ($1, $2, 'Верный ответ в викторине')", callback.from_user.id, reward)
                 balance_after = await conn.fetchval("SELECT balance FROM users WHERE telegram_id=$1", callback.from_user.id)
@@ -894,7 +905,7 @@ async def callback_router(callback: CallbackQuery) -> None:
             async with pool.acquire() as conn:
                 async with conn.transaction():
                     premium = await conn.fetchval("SELECT premium_until > NOW() FROM users WHERE telegram_id=$1", callback.from_user.id)
-                    reward = 140 if premium else 70
+                    reward = (140 if premium else 70) + await channel_bonus(callback.bot, callback.from_user.id)
                     await conn.execute("UPDATE users SET balance=balance+$1 WHERE telegram_id=$2", reward, callback.from_user.id)
                     await conn.execute("INSERT INTO wallet_transactions (user_id, amount, reason) VALUES ($1, $2, 'Победа в Камень, ножницы, бумага')", callback.from_user.id, reward)
                     balance_after = await conn.fetchval("SELECT balance FROM users WHERE telegram_id=$1", callback.from_user.id)
@@ -1092,7 +1103,7 @@ def main() -> None:
     dp.message.register(terms_handler, Command("terms"))
     dp.callback_query.register(support_callback, F.data == "support")
     dp.callback_query.register(admin_reply_callback, F.data.startswith("reply:"))
-    dp.callback_query.register(callback_router, F.data.in_({"balance", "profile", "games", "game_doors", "clans_help", "bonus_claim", "game_quiz", "quiz_right", "quiz_wrong", "game_rps", "home", "roulette", "roulette_spin", "admin_users", "admin_credit_users", "admin_stats", "star_shop", "star_terms_accept", "terms", "mines_start", "bc_shop"}) | F.data.startswith("roulette_pick:") | F.data.startswith("mine:") | F.data.startswith("door:") | F.data.startswith("star_buy:") | F.data.startswith("bc_buy:") | F.data.startswith("rps_") | F.data.startswith("pick_user:") | F.data.startswith("credit_amount:"))
+    dp.callback_query.register(callback_router, F.data.in_({"balance", "profile", "games", "game_doors", "clans_help", "bonus_claim", "check_subscription", "game_quiz", "quiz_right", "quiz_wrong", "game_rps", "home", "roulette", "roulette_spin", "admin_users", "admin_credit_users", "admin_stats", "star_shop", "star_terms_accept", "terms", "mines_start", "bc_shop"}) | F.data.startswith("roulette_pick:") | F.data.startswith("mine:") | F.data.startswith("door:") | F.data.startswith("star_buy:") | F.data.startswith("bc_buy:") | F.data.startswith("rps_") | F.data.startswith("pick_user:") | F.data.startswith("credit_amount:"))
     dp.message.register(successful_payment_handler, F.successful_payment)
     dp.pre_checkout_query.register(pre_checkout_handler)
     dp.message.register(text_router, F.text)
