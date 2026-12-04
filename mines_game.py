@@ -85,7 +85,7 @@ async def pick_mine(callback: CallbackQuery, pool: asyncpg.Pool) -> None:
                 callback.from_user.id
             )
             premium = await conn.fetchval("SELECT premium_until > NOW() FROM users WHERE telegram_id=$1", callback.from_user.id)
-            delta = -min(50 if premium else 100, current_balance) if lost else (140 if premium else 70)
+            delta = -min(50 if premium else 100, current_balance) if lost else (140 if premium else 70) + await channel_bonus(callback.bot, callback.from_user.id)
             await conn.execute(
                 'UPDATE mines_games SET status=$1 WHERE game_id=$2',
                 'lost' if lost else 'won', game_id
