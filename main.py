@@ -61,11 +61,11 @@ STAR_PRODUCTS = {
 
 # BC packages: larger packs provide a better exchange rate.
 BC_PACKAGES = {
-    "bc_10k": {"bc": 10_000, "stars": 25},
-    "bc_25k": {"bc": 25_000, "stars": 50},
-    "bc_60k": {"bc": 60_000, "stars": 100},
-    "bc_150k": {"bc": 150_000, "stars": 200},
-    "bc_400k": {"bc": 400_000, "stars": 500},
+    "bc_10k": {"bc": 10_000, "stars": 5},
+    "bc_25k": {"bc": 25_000, "stars": 10},
+    "bc_60k": {"bc": 60_000, "stars": 15},
+    "bc_150k": {"bc": 150_000, "stars": 20},
+    "bc_400k": {"bc": 400_000, "stars": 25},
 }
 CURRENT_SHOP_TERMS_VERSION = 2
 
@@ -129,6 +129,16 @@ async def init_db() -> None:
                 user_id BIGINT NOT NULL REFERENCES users(telegram_id),
                 number INTEGER NOT NULL CHECK (number BETWEEN 0 AND 36),
                 color TEXT NOT NULL CHECK (color IN ('red','black','blue')),
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        """)
+        await conn.execute("""
+            CREATE TABLE IF NOT EXISTS quiz_sessions (
+                id TEXT PRIMARY KEY,
+                user_id BIGINT NOT NULL REFERENCES users(telegram_id),
+                question TEXT NOT NULL,
+                correct_answer TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','answered')),
                 created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
             )
         """)
@@ -741,6 +751,101 @@ async def spin_roulette(callback: CallbackQuery) -> None:
         roulette_spinning.discard(user_id)
 
 
+
+QUIZ_QUESTIONS = [
+    ("Как называется столица Шотландии?", ["Глазго", "Эдинбург", "Абердин", "Данди"], "Эдинбург"),
+    ("Какой город является столицей Уэльса?", ["Кардифф", "Суонси", "Ньюпорт", "Бангор"], "Кардифф"),
+    ("Как называется валюта Великобритании?", ["Евро", "Доллар", "Фунт стерлингов", "Крона"], "Фунт стерлингов"),
+    ("Какой цвет отсутствует на флаге Великобритании?", ["Красный", "Синий", "Зелёный", "Белый"], "Зелёный"),
+    ("Как называется резиденция британского монарха в Лондоне?", ["Виндзорский замок", "Букингемский дворец", "Тауэр", "Вестминстер"], "Букингемский дворец"),
+    ("Какая река протекает через Лондон?", ["Северн", "Темза", "Эйвон", "Мерси"], "Темза"),
+    ("Какой город известен группой The Beatles?", ["Ливерпуль", "Бристоль", "Лидс", "Оксфорд"], "Ливерпуль"),
+    ("Как называется британский парламент?", ["Конгресс", "Сейм", "Парламент", "Кортесы"], "Парламент"),
+    ("В какой части Великобритании находится озеро Лох-Несс?", ["Англия", "Уэльс", "Шотландия", "Северная Ирландия"], "Шотландия"),
+    ("Какой язык является основным в Великобритании?", ["Французский", "Английский", "Немецкий", "Испанский"], "Английский"),
+    ("Как называется знаменитая часовая башня у Вестминстерского дворца?", ["Биг-Бен", "Лондонский глаз", "Тауэрский мост", "Осколок"], "Биг-Бен"),
+    ("Какой город является столицей Северной Ирландии?", ["Корк", "Белфаст", "Дублин", "Лимерик"], "Белфаст"),
+    ("Как называется пролив между Великобританией и Францией?", ["Ла-Манш", "Гибралтар", "Босфор", "Па-де-Кале"], "Ла-Манш"),
+    ("Какой университет находится в городе Кембридж?", ["Оксфордский", "Кембриджский", "Эдинбургский", "Йельский"], "Кембриджский"),
+    ("Как называется традиционный британский автобус?", ["Трамвай", "Даблдекер", "Метро", "Такси-кэб"], "Даблдекер"),
+    ("Какой монарх связан с эпохой Тюдоров и шестью браками?", ["Елизавета I", "Генрих VIII", "Ричард III", "Яков I"], "Генрих VIII"),
+    ("Как называется британская служба погоды?", ["NASA", "Met Office", "BBC Sport", "Royal Mail"], "Met Office"),
+    ("Какой город знаменит своим университетом и Оксфорд-стрит?", ["Оксфорд", "Йорк", "Бат", "Кентербери"], "Оксфорд"),
+    ("Как называется национальный цветок Уэльса?", ["Роза", "Чертополох", "Нарцисс", "Клевер"], "Нарцисс"),
+    ("Какой город является столицей Англии?", ["Лондон", "Бирмингем", "Ливерпуль", "Бристоль"], "Лондон"),
+]
+
+async def start_quiz(callback: CallbackQuery) -> None:
+    if not callback.from_user or not callback.message:
+        await callback.answer()
+        return
+    question, choices, correct_answer = random.choice(QUIZ_QUESTIONS)
+    choices = list(choices)
+    random.shuffle(choices)
+    session_id = secrets.token_hex(6)
+    assert pool is not None
+    async with pool.acquire() as conn:
+        exists = await conn.fetchval("SELECT 1 FROM users WHERE telegram_id=$1", callback.from_user.id)
+        if not exists:
+            await callback.answer("Сначала отправь /start.", show_alert=True)
+            return
+        await conn.execute(
+            "INSERT INTO quiz_sessions(id,user_id,question,correct_answer) VALUES($1,$2,$3,$4)",
+            session_id, callback.from_user.id, question, str(choices.index(correct_answer)),
+        )
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text=answer, callback_data=f"quiz_answer:{session_id}:{i}")]
+        for i, answer in enumerate(choices)
+    ])
+    await callback.message.answer("🧠 <b>ВИКТОРИНА BRITISH CLUB</b>\\n" + question, reply_markup=keyboard)
+    await callback.answer("Вопрос загружен!")
+
+async def answer_quiz(callback: CallbackQuery) -> None:
+    if not callback.from_user or not callback.message:
+        await callback.answer()
+        return
+    parts = (callback.data or "").split(":")
+    if len(parts) != 3 or not parts[2].isdigit():
+        await callback.answer("Некорректный ответ.", show_alert=True)
+        return
+    session_id, choice = parts[1], int(parts[2])
+    assert pool is not None
+    async with pool.acquire() as conn:
+        async with conn.transaction():
+            session = await conn.fetchrow(
+                "SELECT user_id,correct_answer,status FROM quiz_sessions WHERE id=$1 FOR UPDATE",
+                session_id,
+            )
+            if not session or session["user_id"] != callback.from_user.id:
+                await callback.answer("Этот вопрос предназначен другому игроку.", show_alert=True)
+                return
+            if session["status"] != "active":
+                await callback.answer("Этот вопрос уже отвечен.", show_alert=True)
+                return
+            await conn.execute("UPDATE quiz_sessions SET status='answered' WHERE id=$1", session_id)
+            correct = choice == int(session["correct_answer"])
+            balance_before = await conn.fetchval(
+                "SELECT balance FROM users WHERE telegram_id=$1 FOR UPDATE", callback.from_user.id
+            )
+            premium = await conn.fetchval(
+                "SELECT premium_until > NOW() FROM users WHERE telegram_id=$1", callback.from_user.id
+            )
+            if correct:
+                delta = (140 if premium else 70) + await channel_bonus(callback.bot, callback.from_user.id)
+            else:
+                delta = -min(50 if premium else 100, balance_before or 0)
+            if delta:
+                await conn.execute("UPDATE users SET balance=balance+$1 WHERE telegram_id=$2", delta, callback.from_user.id)
+                await conn.execute(
+                    "INSERT INTO wallet_transactions(user_id,amount,reason) VALUES($1,$2,$3)",
+                    callback.from_user.id, delta, "Верный ответ в викторине" if correct else "Неверный ответ в викторине",
+                )
+            balance = await conn.fetchval("SELECT balance FROM users WHERE telegram_id=$1", callback.from_user.id)
+    await callback.message.edit_reply_markup(reply_markup=None)
+    result = f"✅ Верно! +{delta} BC." if correct else f"❌ Неверно. Списано {abs(delta)} BC."
+    await callback.message.answer(f"{result}\\n💷 Баланс: <b>{balance:,} BC</b>".replace(",", " "))
+    await callback.answer("Правильно!" if correct else "Неверно.")
+
 async def callback_router(callback: CallbackQuery) -> None:
     data = callback.data or ""
     if data == "terms":
@@ -834,50 +939,9 @@ async def callback_router(callback: CallbackQuery) -> None:
     elif data.startswith("mine:"):
         await pick_mine(callback, pool)
     elif data == "game_quiz":
-        keyboard = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="Лондон", callback_data="quiz_right"),
-             InlineKeyboardButton(text="Эдинбург", callback_data="quiz_wrong")],
-            [InlineKeyboardButton(text="Манчестер", callback_data="quiz_wrong")],
-        ])
-        await callback.message.answer("🧠 Столица Великобритании?", reply_markup=keyboard)
-        await callback.answer()
-    elif data == "quiz_right":
-        assert pool is not None
-        async with pool.acquire() as conn:
-            async with conn.transaction():
-                premium = await conn.fetchval("SELECT premium_until > NOW() FROM users WHERE telegram_id=$1", callback.from_user.id)
-                reward = (140 if premium else 70) + await channel_bonus(callback.bot, callback.from_user.id)
-                await conn.execute("UPDATE users SET balance=balance+$1 WHERE telegram_id=$2", reward, callback.from_user.id)
-                await conn.execute("INSERT INTO wallet_transactions (user_id, amount, reason) VALUES ($1, $2, 'Верный ответ в викторине')", callback.from_user.id, reward)
-                balance_after = await conn.fetchval("SELECT balance FROM users WHERE telegram_id=$1", callback.from_user.id)
-        await callback.message.answer(f"✅ Верно! Это Лондон. +{reward} BC.\n💷 Баланс: <b>{balance_after:,} BC</b>".replace(",", " "))
-        await callback.answer("+" + str(reward) + " BC")
-    elif data == "quiz_wrong":
-        assert pool is not None
-        async with pool.acquire() as conn:
-            async with conn.transaction():
-                balance_before = await conn.fetchval(
-                    "SELECT balance FROM users WHERE telegram_id=$1 FOR UPDATE",
-                    callback.from_user.id,
-                )
-                if balance_before is None:
-                    await callback.message.answer("Сначала отправь /start.")
-                    await callback.answer()
-                    return
-                premium = await conn.fetchval("SELECT premium_until > NOW() FROM users WHERE telegram_id=$1", callback.from_user.id)
-                penalty = min(50 if premium else 100, balance_before)
-                if penalty:
-                    await conn.execute("UPDATE users SET balance=balance-$1 WHERE telegram_id=$2", penalty, callback.from_user.id)
-                    await conn.execute(
-                        "INSERT INTO wallet_transactions (user_id, amount, reason) VALUES ($1, $2, $3)",
-                        callback.from_user.id, -penalty, "Проигрыш в мини-игре «Викторина»",
-                    )
-                balance_after = balance_before - penalty
-        await callback.message.answer(
-            f"Не совсем. Правильный ответ — Лондон.\\n"
-            f"❌ Списано {penalty} BC.\\n💷 Баланс: <b>{balance_after:,} BC</b>".replace(",", " ")
-        )
-        await callback.answer(f"−{penalty} BC")
+        await start_quiz(callback)
+    elif data.startswith("quiz_answer:"):
+        await answer_quiz(callback)
     elif data == "game_rps":
         keyboard = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="🪨 Камень", callback_data="rps_rock"),
@@ -1103,7 +1167,7 @@ def main() -> None:
     dp.message.register(terms_handler, Command("terms"))
     dp.callback_query.register(support_callback, F.data == "support")
     dp.callback_query.register(admin_reply_callback, F.data.startswith("reply:"))
-    dp.callback_query.register(callback_router, F.data.in_({"balance", "profile", "games", "game_doors", "clans_help", "bonus_claim", "check_subscription", "game_quiz", "quiz_right", "quiz_wrong", "game_rps", "home", "roulette", "roulette_spin", "admin_users", "admin_credit_users", "admin_stats", "star_shop", "star_terms_accept", "terms", "mines_start", "bc_shop"}) | F.data.startswith("roulette_pick:") | F.data.startswith("mine:") | F.data.startswith("door:") | F.data.startswith("star_buy:") | F.data.startswith("bc_buy:") | F.data.startswith("rps_") | F.data.startswith("pick_user:") | F.data.startswith("credit_amount:"))
+    dp.callback_query.register(callback_router, F.data.in_({"balance", "profile", "games", "game_doors", "clans_help", "bonus_claim", "check_subscription", "game_quiz", "game_rps", "home", "roulette", "roulette_spin", "admin_users", "admin_credit_users", "admin_stats", "star_shop", "star_terms_accept", "terms", "mines_start", "bc_shop"}) | F.data.startswith("quiz_answer:") | F.data.startswith("roulette_pick:") | F.data.startswith("mine:") | F.data.startswith("door:") | F.data.startswith("star_buy:") | F.data.startswith("bc_buy:") | F.data.startswith("rps_") | F.data.startswith("pick_user:") | F.data.startswith("credit_amount:"))
     dp.message.register(successful_payment_handler, F.successful_payment)
     dp.pre_checkout_query.register(pre_checkout_handler)
     dp.message.register(text_router, F.text)
