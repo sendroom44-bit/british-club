@@ -53,6 +53,20 @@ async def handle_club_text(message: Message, pool) -> bool:
             await message.answer(f"🪪 Твой уникальный ID BRITISH CLUB: <code>{club_id}</code>\nПередавай его друзьям для переводов.")
         return True
 
+    if text in {"б", "/б", "баланс", "/баланс"}:
+        async with pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT balance, display_name FROM users WHERE telegram_id=$1",
+                sender_id,
+            )
+        if row is None:
+            await message.answer("Сначала открой бота в личных сообщениях и отправь /start.")
+        else:
+            await message.answer(
+                f"💷 Баланс {row['display_name']}: <b>{_fmt(row['balance'])} BC</b>"
+            )
+        return True
+
     transfer = re.fullmatch(r"(?:/)?(?:п|перевод)\s+(\d+)(?:\s+(\d+))?", text)
     if transfer:
         amount = int(transfer.group(1))
