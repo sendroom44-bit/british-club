@@ -21,7 +21,7 @@ async def handle_club_text(message: Message, pool) -> bool:
             "🇬🇧 <b>BRITISH CLUB — команды группы</b>\n\n"
             "💷 <b>Баланс:</b> <code>Б</code> или <code>/balance</code> — показать свой баланс публично.\n"
             "💸 <b>Перевод:</b> ответь на сообщение получателя командой <code>П 100</code> "
-            "или укажи его клубный ID: <code>П 100 12345</code>.\n"
+            "или укажи его клубный ID: <code>П 100 12345</code> или <code>/transfer 100 12345</code>.\n"
             "🪪 <b>Мой ID:</b> <code>/id</code>.\n"
             "🎁 <b>Бонус:</b> <code>/bonus</code> — ежедневный бонус.\n"
             "🗺 <b>Кланы:</b> <code>/clans</code>, <code>/clan</code>, "
@@ -83,7 +83,7 @@ async def handle_club_text(message: Message, pool) -> bool:
             )
         return True
 
-    transfer = re.fullmatch(r"(?:/)?(?:п|перевод)\s+(\d+)(?:\s+(\d+))?", text)
+    transfer = re.fullmatch(r"(?:/)?(?:п|перевод|transfer)\s+(\d+)(?:\s+(\d+))?", text)
     if transfer:
         amount = int(transfer.group(1))
         target_club_id = int(transfer.group(2)) if transfer.group(2) else None
