@@ -13,9 +13,8 @@ def _fmt(value: int) -> str:
 async def handle_club_text(message: Message, pool) -> bool:
     if not message.from_user or not message.text:
         return False
-    raw = message.text.strip()
+    raw = re.sub(r"^(/[^@\s]+)@[\w_]+", r"\1", message.text.strip())
     text = raw.lower()
-    text = re.sub(r"^(/[^@\s]+)@[\w_]+", r"\1", text)
 
     if text in {"/", "/help", "/commands", "команды", "помощь"}:
         await message.answer(
