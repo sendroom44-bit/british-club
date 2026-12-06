@@ -24,6 +24,9 @@ from aiogram.types import (
     LabeledPrice,
     PreCheckoutQuery,
     Update,
+    BotCommand,
+    BotCommandScopeDefault,
+    BotCommandScopeAllGroupChats,
 )
 
 logging.basicConfig(level=logging.INFO)
@@ -1135,6 +1138,19 @@ async def health_handler(request: web.Request) -> web.Response:
 async def on_startup(app: web.Application) -> None:
     await init_db()
     bot: Bot = app["bot"]
+    commands = [
+        BotCommand(command="start", description="Главное меню"),
+        BotCommand(command="help", description="Список команд"),
+        BotCommand(command="commands", description="Все команды клуба"),
+        BotCommand(command="balance", description="Мой баланс"),
+        BotCommand(command="profile", description="Мой профиль"),
+        BotCommand(command="bonus", description="Ежедневный бонус"),
+        BotCommand(command="id", description="Мой клубный ID"),
+        BotCommand(command="clans", description="Список кланов"),
+        BotCommand(command="clan", description="Мой клан"),
+    ]
+    await bot.set_my_commands(commands, scope=BotCommandScopeDefault())
+    await bot.set_my_commands(commands, scope=BotCommandScopeAllGroupChats())
     base_url = os.getenv("RENDER_EXTERNAL_URL", "").rstrip("/")
     secret = WEBHOOK_SECRET
     if not base_url or not secret:
