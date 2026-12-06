@@ -15,6 +15,23 @@ async def handle_club_text(message: Message, pool) -> bool:
         return False
     raw = message.text.strip()
     text = raw.lower()
+    text = re.sub(r"^(/[^@\s]+)@[\w_]+", r"\1", text)
+
+    if text in {"/", "/help", "/commands", "команды", "помощь"}:
+        await message.answer(
+            "🇬🇧 <b>BRITISH CLUB — команды группы</b>\n\n"
+            "💷 <b>Баланс:</b> <code>Б</code> или <code>/balance</code> — показать свой баланс публично.\n"
+            "💸 <b>Перевод:</b> ответь на сообщение получателя командой <code>П 100</code> "
+            "или укажи его клубный ID: <code>П 100 12345</code>.\n"
+            "🪪 <b>Мой ID:</b> <code>/id</code>.\n"
+            "🎁 <b>Бонус:</b> <code>/bonus</code> — ежедневный бонус.\n"
+            "🗺 <b>Кланы:</b> <code>/clans</code>, <code>/clan</code>, "
+            "<code>/clan_create НАЗВАНИЕ</code>, <code>/clan_join ID</code>, "
+            "<code>/clan_deposit СУММА</code>, <code>/clan_withdraw СУММА</code>, <code>/clan_leave</code>.\n\n"
+            "🎮 Игры, магазин, профиль и остальные функции доступны через <code>/start</code> в личном чате с ботом.\n"
+            "Команды можно вызвать и через меню Telegram, нажав «/»."
+        )
+        return True
     sender_id = message.from_user.id
 
     if text in {"/bonus", "бонус", "🎁 бонус"}:
