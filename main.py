@@ -1143,6 +1143,7 @@ async def on_startup(app: web.Application) -> None:
         BotCommand(command="help", description="Список команд"),
         BotCommand(command="commands", description="Все команды клуба"),
         BotCommand(command="balance", description="Мой баланс"),
+        BotCommand(command="transfer", description="Перевести BC: /transfer сумма ID"),
         BotCommand(command="profile", description="Мой профиль"),
         BotCommand(command="bonus", description="Ежедневный бонус"),
         BotCommand(command="id", description="Мой клубный ID"),
