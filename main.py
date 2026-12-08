@@ -90,6 +90,8 @@ async def init_db() -> None:
         await conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_club_id_unique ON users(club_id)")
         await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS last_daily_bonus DATE")
         await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS premium_until TIMESTAMPTZ")
+        await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS nickname TEXT")
+        await conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_nickname_unique ON users (LOWER(nickname)) WHERE nickname IS NOT NULL")
         await conn.execute("""CREATE TABLE IF NOT EXISTS clans (id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL, leader_id BIGINT NOT NULL REFERENCES users(telegram_id), treasury BIGINT NOT NULL DEFAULT 0, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())""")
         await conn.execute("""CREATE TABLE IF NOT EXISTS clan_members (clan_id BIGINT NOT NULL REFERENCES clans(id) ON DELETE CASCADE, user_id BIGINT NOT NULL UNIQUE REFERENCES users(telegram_id) ON DELETE CASCADE, role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('leader','member')), joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY(clan_id,user_id))""")
         await conn.execute("""CREATE TABLE IF NOT EXISTS door_games (game_id TEXT PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES users(telegram_id), safe_door INTEGER NOT NULL CHECK (safe_door BETWEEN 0 AND 2), status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','won','lost')), created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())""")
@@ -232,7 +234,7 @@ async def get_user(user_id: int):
     assert pool is not None
     async with pool.acquire() as conn:
         return await conn.fetchrow(
-            "SELECT telegram_id, club_id, username, display_name, balance, created_at, premium_until, premium_until > NOW() AS is_premium FROM users WHERE telegram_id=$1",
+            "SELECT telegram_id, club_id, username, nickname, display_name, balance, created_at, premium_until, premium_until > NOW() AS is_premium FROM users WHERE telegram_id=$1",
             user_id,
         )
 
@@ -295,6 +297,7 @@ async def profile_handler(message: Message) -> None:
         "👤 <b>Профиль BRITISH CLUB</b>\n"
         f"Имя: {escape(user['display_name'])}\n"
         f"Username: {username}\n"
+        f"Никнейм: <b>{escape(user['nickname']) if user['nickname'] else 'не установлен'}</b>\n"
         f"Клубный ID: <code>{user['club_id']}</code>\n"
         f"Telegram ID: <code>{user['telegram_id']}</code>\n"
         f"Баланс: <b>{user['balance']:,} BC</b>\n"
@@ -536,6 +539,69 @@ async def text_router(message: Message) -> None:
     if message.from_user is None or not message.text:
         return
     sender_id = message.from_user.id
+    command_parts = message.text.strip().split(maxsplit=1)
+
+    # Persistent, globally unique in-bot nickname.
+    if command_parts and command_parts[0].lower() in {"/nick", "ник", "никнейм"}:
+        if len(command_parts) != 2:
+            await message.answer("Установить никнейм: <code>/nick ВашНик</code>\\nДлина: 3–20 символов, буквы, цифры и _.")
+            return
+        nickname = command_parts[1].strip()
+        if not (3 <= len(nickname) <= 20 and nickname.replace("_", "").isalnum()):
+            await message.answer("Никнейм должен быть длиной 3–20 символов и содержать только буквы, цифры или _.")
+            return
+        assert pool is not None
+        try:
+            async with pool.acquire() as conn:
+                status = await conn.execute(
+                    "UPDATE users SET nickname=$1 WHERE telegram_id=$2",
+                    nickname, sender_id,
+                )
+        except asyncpg.UniqueViolationError:
+            await message.answer("Этот никнейм уже занят. Придумай другой.")
+            return
+        if status.endswith(" 0"):
+            await message.answer("Сначала открой бота командой /start.")
+        else:
+            await message.answer(f"✅ Твой никнейм: <b>{escape(nickname)}</b>. Он сохранён в профиле.")
+        return
+
+    # Owner-only grant: reply with «П 200» to credit the replied-to player.
+    if sender_id in ADMIN_IDS and len(command_parts) == 2 and command_parts[0].lower() in {"п", "/п"} and command_parts[1].isdigit():
+        target = message.reply_to_message.from_user if message.reply_to_message else None
+        amount = int(command_parts[1])
+        if target is None or target.is_bot:
+            await message.answer("Для начисления BC ответь командой <code>П 200</code> на сообщение игрока.")
+            return
+        if target.id == sender_id:
+            await message.answer("Нельзя начислить BC самому себе этой командой.")
+            return
+        if amount <= 0 or amount > 1_000_000_000:
+            await message.answer("Сумма должна быть от 1 до 1 000 000 000 BC.")
+            return
+        assert pool is not None
+        async with pool.acquire() as conn:
+            async with conn.transaction():
+                await conn.execute(
+                    """INSERT INTO users (telegram_id, username, display_name)
+                       VALUES ($1, $2, $3)
+                       ON CONFLICT (telegram_id) DO UPDATE
+                       SET username=COALESCE(EXCLUDED.username, users.username),
+                           display_name=EXCLUDED.display_name""",
+                    target.id, target.username, target.full_name[:100],
+                )
+                await conn.execute("UPDATE users SET balance=balance+$1 WHERE telegram_id=$2", amount, target.id)
+                await conn.execute(
+                    "INSERT INTO wallet_transactions (user_id, amount, reason) VALUES ($1, $2, $3)",
+                    target.id, amount, f"Начисление владельцем {sender_id}",
+                )
+                new_balance = await conn.fetchval("SELECT balance FROM users WHERE telegram_id=$1", target.id)
+        await message.answer(f"✅ Начислено <b>{amount:,} BC</b> игроку <b>{escape(target.full_name)}</b>.\\nНовый баланс: <b>{new_balance:,} BC</b>.".replace(",", " "))
+        try:
+            await message.bot.send_message(target.id, f"💷 Владелец начислил тебе <b>{amount:,} BC</b>.".replace(",", " "))
+        except Exception:
+            log.info("Could not notify credited user %s; they may not have started the bot", target.id)
+        return
 
     if await handle_club_text(message, pool):
         return
@@ -1179,6 +1245,7 @@ def main() -> None:
     dp.message.register(balance_handler, Command("balance"))
     dp.message.register(profile_handler, Command("profile"))
     dp.message.register(admin_handler, Command("admin"))
+    dp.message.register(credit_handler, Command("credit"))
     dp.message.register(support_prompt, Command("support"))
     dp.message.register(support_prompt, Command("paysupport"))
     dp.message.register(terms_handler, Command("terms"))
