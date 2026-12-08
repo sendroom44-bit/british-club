@@ -544,7 +544,7 @@ async def text_router(message: Message) -> None:
     # Persistent, globally unique in-bot nickname.
     if command_parts and command_parts[0].lower() in {"/nick", "ник", "никнейм"}:
         if len(command_parts) != 2:
-            await message.answer("Установить никнейм: <code>/nick ВашНик</code>\\nДлина: 3–20 символов, буквы, цифры и _.")
+            await message.answer("Установить никнейм: <code>/nick ВашНик</code>\nДлина: 3–20 символов, буквы, цифры и _.")
             return
         nickname = command_parts[1].strip()
         if not (3 <= len(nickname) <= 20 and nickname.replace("_", "").isalnum()):
@@ -596,7 +596,7 @@ async def text_router(message: Message) -> None:
                     target.id, amount, f"Начисление владельцем {sender_id}",
                 )
                 new_balance = await conn.fetchval("SELECT balance FROM users WHERE telegram_id=$1", target.id)
-        await message.answer(f"✅ Начислено <b>{amount:,} BC</b> игроку <b>{escape(target.full_name)}</b>.\\nНовый баланс: <b>{new_balance:,} BC</b>.".replace(",", " "))
+        await message.answer(f"✅ Начислено <b>{amount:,} BC</b> игроку <b>{escape(target.full_name)}</b>.\nНовый баланс: <b>{new_balance:,} BC</b>.".replace(",", " "))
         try:
             await message.bot.send_message(target.id, f"💷 Владелец начислил тебе <b>{amount:,} BC</b>.".replace(",", " "))
         except Exception:
