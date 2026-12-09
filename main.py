@@ -271,7 +271,7 @@ async def start_handler(message: Message) -> None:
         "🇬🇧 <b>BRITISH CLUB</b>\n\n"
         "Добро пожаловать в клуб! Твой стартовый баланс — <b>2 000 British Checks</b>.\n\n"
         "Выбери нужный раздел:",
-        reply_markup=main_menu(),
+        reply_markup=main_menu(message.from_user.id if message.from_user else None),
     )
 
 
@@ -1089,7 +1089,27 @@ async def callback_router(callback: CallbackQuery) -> None:
     elif data == "roulette_spin":
         await spin_roulette(callback)
     elif data == "home":
-        await callback.message.edit_text("🇬🇧 <b>BRITISH CLUB</b>\\nВыбери нужный раздел:", reply_markup=main_menu())
+        await callback.message.edit_text("🇬🇧 <b>BRITISH CLUB</b>\\nВыбери нужный раздел:", reply_markup=main_menu(callback.from_user.id))
+        await callback.answer()
+    elif data == "open_admin":
+        if callback.from_user.id not in ADMIN_IDS:
+            await callback.answer("Недостаточно прав.", show_alert=True)
+            return
+        assert pool is not None
+        async with pool.acquire() as conn:
+            count = await conn.fetchval("SELECT COUNT(*) FROM users")
+            total = await conn.fetchval("SELECT COALESCE(SUM(balance), 0) FROM users")
+        keyboard = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="👥 Список пользователей", callback_data="admin_users")],
+            [InlineKeyboardButton(text="💷 Начислить чеки", callback_data="admin_credit_users")],
+            [InlineKeyboardButton(text="🔄 Обновить статистику", callback_data="admin_stats")],
+        ])
+        await callback.message.answer(
+            "🛡 <b>Панель владельца</b>\\n"
+            f"Пользователей: <b>{count}</b>\\n"
+            f"Всего BC: <b>{total:,}</b>",
+            reply_markup=keyboard,
+        )
         await callback.answer()
     elif data in {"admin_users", "admin_credit_users"}:
         if callback.from_user.id not in ADMIN_IDS:
@@ -1254,7 +1274,7 @@ def main() -> None:
     dp.message.register(terms_handler, Command("terms"))
     dp.callback_query.register(support_callback, F.data == "support")
     dp.callback_query.register(admin_reply_callback, F.data.startswith("reply:"))
-    dp.callback_query.register(callback_router, F.data.in_({"balance", "profile", "games", "game_doors", "clans_help", "bonus_claim", "check_subscription", "game_quiz", "game_rps", "home", "roulette", "roulette_spin", "admin_users", "admin_credit_users", "admin_stats", "star_shop", "star_terms_accept", "terms", "mines_start", "bc_shop"}) | F.data.startswith("quiz_answer:") | F.data.startswith("roulette_pick:") | F.data.startswith("mine:") | F.data.startswith("door:") | F.data.startswith("star_buy:") | F.data.startswith("bc_buy:") | F.data.startswith("rps_") | F.data.startswith("pick_user:") | F.data.startswith("credit_amount:"))
+    dp.callback_query.register(callback_router, F.data.in_({"open_admin", "balance", "profile", "games", "game_doors", "clans_help", "bonus_claim", "check_subscription", "game_quiz", "game_rps", "home", "roulette", "roulette_spin", "admin_users", "admin_credit_users", "admin_stats", "star_shop", "star_terms_accept", "terms", "mines_start", "bc_shop"}) | F.data.startswith("quiz_answer:") | F.data.startswith("roulette_pick:") | F.data.startswith("mine:") | F.data.startswith("door:") | F.data.startswith("star_buy:") | F.data.startswith("bc_buy:") | F.data.startswith("rps_") | F.data.startswith("pick_user:") | F.data.startswith("credit_amount:"))
     dp.message.register(successful_payment_handler, F.successful_payment)
     dp.pre_checkout_query.register(pre_checkout_handler)
     dp.message.register(text_router, F.text)
