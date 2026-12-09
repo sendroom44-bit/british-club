@@ -206,8 +206,8 @@ def section_keyboard() -> InlineKeyboardMarkup:
     ])
 
 
-def main_menu() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[
+def main_menu(user_id: int | None = None) -> InlineKeyboardMarkup:
+    rows = [
         [
             InlineKeyboardButton(text="💷 Мой баланс", callback_data="balance"),
             InlineKeyboardButton(text="👤 Профиль", callback_data="profile"),
@@ -227,7 +227,10 @@ def main_menu() -> InlineKeyboardMarkup:
             InlineKeyboardButton(text="🗺 Кланы", callback_data="clans_help"),
             InlineKeyboardButton(text="💬 Разработчик", callback_data="support"),
         ],
-    ])
+    ]
+    if user_id is not None and user_id in ADMIN_IDS:
+        rows.append([InlineKeyboardButton(text="🛡 Админ-панель", callback_data="open_admin")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 async def get_user(user_id: int):
