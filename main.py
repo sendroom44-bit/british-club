@@ -227,7 +227,7 @@ def main_menu(user_id: int | None = None) -> InlineKeyboardMarkup:
             InlineKeyboardButton(text="🎁 Ежедневный бонус", callback_data="bonus_claim"),
         ],
         [
-            InlineKeyboardButton(text="📢 Подписка: +100 BC", url=CHANNEL_URL),
+            InlineKeyboardButton(text="📢 Подписка: +100 к бонусам", url=CHANNEL_URL),
             InlineKeyboardButton(text="🔄 Проверить", callback_data="check_subscription"),
         ],
         [
@@ -1006,7 +1006,7 @@ async def callback_router(callback: CallbackQuery) -> None:
     elif data == "check_subscription":
         subscribed = await is_channel_subscriber(callback.bot, callback.from_user.id)
         if subscribed:
-            await callback.answer("✅ Подписка подтверждена! К победам и бонусам добавляется +100 BC.", show_alert=True)
+            await callback.answer("✅ Подписка подтверждена! К ежедневному бонусу добавляется +100 BC.", show_alert=True)
         else:
             await callback.answer("Подписка пока не найдена. Подпишись на канал и нажми «Проверить» ещё раз.", show_alert=True)
     elif data == "games":
