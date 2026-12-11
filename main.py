@@ -53,6 +53,11 @@ reply_targets: dict[int, int] = {}
 credit_targets: dict[int, int] = {}
 roulette_choices: dict[int, str] = {}
 roulette_spinning: set[int] = set()
+gift_recipient_targets: set[int] = set()
+gift_pending: dict[int, tuple[int, str, int, str]] = {}
+gift_send_locks: dict[int, asyncio.Lock] = {}
+
+HEART_GIFT_EMOJIS = {"❤️", "♥️", "💗", "💖", "💕", "💘", "💝", "💓", "💞", "🩷"}
 
 # Digital, non-gambling perks. Telegram Stars are never converted into BC.
 STAR_PRODUCTS = {
@@ -144,6 +149,17 @@ async def init_db() -> None:
                 question TEXT NOT NULL,
                 correct_answer TEXT NOT NULL,
                 status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','answered')),
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        """)
+        await conn.execute("""
+            CREATE TABLE IF NOT EXISTS gift_treasury_transactions (
+                id BIGSERIAL PRIMARY KEY,
+                admin_id BIGINT NOT NULL,
+                recipient_id BIGINT NOT NULL,
+                gift_id TEXT NOT NULL,
+                gift_emoji TEXT NOT NULL,
+                stars_spent INTEGER NOT NULL,
                 created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
             )
         """)
@@ -544,6 +560,53 @@ async def text_router(message: Message) -> None:
     sender_id = message.from_user.id
     command_parts = message.text.strip().split(maxsplit=1)
 
+    # Owner-only gift treasury flow: the next message supplies the recipient ID.
+    if sender_id in ADMIN_IDS and sender_id in gift_recipient_targets:
+        gift_recipient_targets.discard(sender_id)
+        raw_id = message.text.strip()
+        if not raw_id.isdigit() or int(raw_id) <= 0:
+            await message.answer("ID должен быть положительным числом. Нажми «Вывести подарок» и попробуй ещё раз.")
+            return
+        recipient_id = int(raw_id)
+        try:
+            gifts = await message.bot.get_available_gifts()
+            hearts = [
+                gift for gift in gifts.gifts
+                if gift.sticker and gift.sticker.emoji in HEART_GIFT_EMOJIS
+                and (gift.remaining_count is None or gift.remaining_count > 0)
+                and (gift.personal_remaining_count is None or gift.personal_remaining_count > 0)
+            ]
+            if not hearts:
+                await message.answer("Сейчас в каталоге Telegram нет доступного подарка-сердечка.")
+                return
+            gift = min(hearts, key=lambda item: item.star_count)
+            balance = await message.bot.get_my_star_balance()
+            emoji = gift.sticker.emoji or "❤️"
+            if balance.amount < gift.star_count:
+                await message.answer(
+                    f"В казне недостаточно Stars. Баланс: <b>{balance.amount} ⭐</b>; "
+                    f"сердечко стоит <b>{gift.star_count} ⭐</b>."
+                )
+                return
+            gift_pending[sender_id] = (recipient_id, gift.id, gift.star_count, emoji)
+            keyboard = InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="✅ Подтвердить отправку", callback_data="admin_gift_confirm")],
+                [InlineKeyboardButton(text="Отмена", callback_data="admin_gift_cancel")],
+            ])
+            await message.answer(
+                "🎁 <b>Подтверждение подарка из казны</b>\n"
+                f"Получатель: <code>{recipient_id}</code>\n"
+                f"Подарок: {emoji} Сердечко\n"
+                f"Стоимость: <b>{gift.star_count} ⭐</b>\n"
+                f"Баланс казны сейчас: <b>{balance.amount} ⭐</b>\n\n"
+                "Stars будут списаны с баланса самого бота.",
+                reply_markup=keyboard,
+            )
+        except Exception:
+            log.exception("Could not prepare treasury heart gift")
+            await message.answer("Не удалось получить каталог подарков или баланс Stars. Попробуй позже.")
+        return
+
     # Persistent, globally unique in-bot nickname.
     if command_parts and command_parts[0].lower() in {"/nick", "ник", "никнейм"}:
         if len(command_parts) != 2:
@@ -673,6 +736,7 @@ async def admin_handler(message: Message) -> None:
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="👥 Список пользователей", callback_data="admin_users")],
         [InlineKeyboardButton(text="💷 Начислить чеки", callback_data="admin_credit_users")],
+        [InlineKeyboardButton(text="🎁 Вывести подарок", callback_data="admin_gift_start")],
         [InlineKeyboardButton(text="🔄 Обновить статистику", callback_data="admin_stats")],
     ])
     await message.answer(
@@ -1102,6 +1166,7 @@ async def callback_router(callback: CallbackQuery) -> None:
         keyboard = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="👥 Список пользователей", callback_data="admin_users")],
             [InlineKeyboardButton(text="💷 Начислить чеки", callback_data="admin_credit_users")],
+            [InlineKeyboardButton(text="🎁 Вывести подарок", callback_data="admin_gift_start")],
             [InlineKeyboardButton(text="🔄 Обновить статистику", callback_data="admin_stats")],
         ])
         await callback.message.answer(
@@ -1111,6 +1176,94 @@ async def callback_router(callback: CallbackQuery) -> None:
             reply_markup=keyboard,
         )
         await callback.answer()
+    elif data == "admin_gift_start":
+        if callback.from_user.id not in ADMIN_IDS:
+            await callback.answer("Недостаточно прав.", show_alert=True)
+            return
+        try:
+            balance = await callback.bot.get_my_star_balance()
+            await callback.message.answer(
+                "🎁 <b>Вывод подарка из казны BRITISH CLUB</b>\n"
+                f"На балансе бота: <b>{balance.amount} ⭐</b>\n\n"
+                "Отправь следующим сообщением Telegram ID получателя."
+            )
+            gift_recipient_targets.add(callback.from_user.id)
+            await callback.answer()
+        except Exception:
+            log.exception("Could not read bot Star balance")
+            await callback.answer("Не удалось получить баланс Stars.", show_alert=True)
+    elif data == "admin_gift_cancel":
+        if callback.from_user.id not in ADMIN_IDS:
+            await callback.answer("Недостаточно прав.", show_alert=True)
+            return
+        gift_pending.pop(callback.from_user.id, None)
+        gift_recipient_targets.discard(callback.from_user.id)
+        await callback.message.answer("Вывод подарка отменён. Казна не затронута.")
+        await callback.answer("Отменено")
+    elif data == "admin_gift_confirm":
+        if callback.from_user.id not in ADMIN_IDS:
+            await callback.answer("Недостаточно прав.", show_alert=True)
+            return
+        lock = gift_send_locks.setdefault(callback.from_user.id, asyncio.Lock())
+        async with lock:
+            pending = gift_pending.pop(callback.from_user.id, None)
+            if pending is None:
+                await callback.answer("Нет подарка, ожидающего подтверждения.", show_alert=True)
+                return
+            recipient_id, gift_id, quoted_cost, quoted_emoji = pending
+            try:
+                balance = await callback.bot.get_my_star_balance()
+                gifts = await callback.bot.get_available_gifts()
+                gift = next((item for item in gifts.gifts if item.id == gift_id), None)
+                if gift is None or not gift.sticker or gift.sticker.emoji not in HEART_GIFT_EMOJIS:
+                    await callback.answer("Этот подарок больше недоступен. Начни заново.", show_alert=True)
+                    return
+                if gift.star_count != quoted_cost:
+                    await callback.answer("Цена подарка изменилась. Начни заново.", show_alert=True)
+                    return
+                if (gift.remaining_count is not None and gift.remaining_count <= 0) or (
+                    gift.personal_remaining_count is not None and gift.personal_remaining_count <= 0
+                ):
+                    await callback.answer("Подарок закончился. Начни заново.", show_alert=True)
+                    return
+                if balance.amount < gift.star_count:
+                    await callback.answer(
+                        f"Недостаточно Stars: доступно {balance.amount}, требуется {gift.star_count}.",
+                        show_alert=True,
+                    )
+                    return
+                sent = await callback.bot.send_gift(
+                    user_id=recipient_id,
+                    gift_id=gift.id,
+                    text="Подарок от BRITISH CLUB ❤️",
+                )
+                if not sent:
+                    await callback.answer("Telegram не подтвердил отправку подарка.", show_alert=True)
+                    return
+                assert pool is not None
+                async with pool.acquire() as conn:
+                    await conn.execute(
+                        """INSERT INTO gift_treasury_transactions
+                           (admin_id, recipient_id, gift_id, gift_emoji, stars_spent)
+                           VALUES ($1, $2, $3, $4, $5)""",
+                        callback.from_user.id, recipient_id, gift.id,
+                        gift.sticker.emoji or quoted_emoji, gift.star_count,
+                    )
+                new_balance = await callback.bot.get_my_star_balance()
+                await callback.message.answer(
+                    "✅ <b>Подарок отправлен!</b>\n"
+                    f"Получатель: <code>{recipient_id}</code>\n"
+                    f"Подарок: {gift.sticker.emoji or quoted_emoji}\n"
+                    f"Списано: <b>{gift.star_count} ⭐</b>\n"
+                    f"Остаток казны: <b>{new_balance.amount} ⭐</b>"
+                )
+                await callback.answer("Подарок отправлен")
+            except Exception:
+                log.exception("Treasury gift send failed")
+                await callback.answer(
+                    "Не удалось завершить отправку. Проверь журнал и баланс перед повторной попыткой.",
+                    show_alert=True,
+                )
     elif data in {"admin_users", "admin_credit_users"}:
         if callback.from_user.id not in ADMIN_IDS:
             await callback.answer("Недостаточно прав.", show_alert=True)
@@ -1274,7 +1427,7 @@ def main() -> None:
     dp.message.register(terms_handler, Command("terms"))
     dp.callback_query.register(support_callback, F.data == "support")
     dp.callback_query.register(admin_reply_callback, F.data.startswith("reply:"))
-    dp.callback_query.register(callback_router, F.data.in_({"open_admin", "balance", "profile", "games", "game_doors", "clans_help", "bonus_claim", "check_subscription", "game_quiz", "game_rps", "home", "roulette", "roulette_spin", "admin_users", "admin_credit_users", "admin_stats", "star_shop", "star_terms_accept", "terms", "mines_start", "bc_shop"}) | F.data.startswith("quiz_answer:") | F.data.startswith("roulette_pick:") | F.data.startswith("mine:") | F.data.startswith("door:") | F.data.startswith("star_buy:") | F.data.startswith("bc_buy:") | F.data.startswith("rps_") | F.data.startswith("pick_user:") | F.data.startswith("credit_amount:"))
+    dp.callback_query.register(callback_router, F.data.in_({"open_admin", "balance", "profile", "games", "game_doors", "clans_help", "bonus_claim", "check_subscription", "game_quiz", "game_rps", "home", "roulette", "roulette_spin", "admin_users", "admin_credit_users", "admin_stats", "admin_gift_start", "admin_gift_confirm", "admin_gift_cancel", "star_shop", "star_terms_accept", "terms", "mines_start", "bc_shop"}) | F.data.startswith("quiz_answer:") | F.data.startswith("roulette_pick:") | F.data.startswith("mine:") | F.data.startswith("door:") | F.data.startswith("star_buy:") | F.data.startswith("bc_buy:") | F.data.startswith("rps_") | F.data.startswith("pick_user:") | F.data.startswith("credit_amount:"))
     dp.message.register(successful_payment_handler, F.successful_payment)
     dp.pre_checkout_query.register(pre_checkout_handler)
     dp.message.register(text_router, F.text)
