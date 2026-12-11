@@ -38,9 +38,9 @@ async def start_mines(callback: CallbackQuery, pool: asyncpg.Pool) -> None:
         )
     displayed_reward = (140 if premium else 70) + await channel_bonus(callback.bot, callback.from_user.id)
     msg = await callback.message.answer(
-        '💣 <b>МИНЫ</b>\\nПоле 5×5, внутри спрятано 5 мин.\\n'
-        f'Нажми на одну клетку. Безопасная клетка: <b>+{displayed_reward} BC</b>. Мина: <b>−{50 if premium else 100} BC</b>.\\n\\n'
-        f'💷 Твой баланс: <b>{balance:,} BC</b>\\n'
+        '💣 <b>МИНЫ</b>\nПоле 5×5, внутри спрятано 5 мин.\n'
+        f'Нажми на одну клетку. Безопасная клетка: <b>+{displayed_reward} BC</b>. Мина: <b>−{50 if premium else 100} BC</b>.\n\n'
+        f'💷 Твой баланс: <b>{balance:,} BC</b>\n'
         'Игра бесплатная: за начало раунда BC не списываются.',
         reply_markup=board_keyboard(game_id)
     )
@@ -118,8 +118,8 @@ async def pick_mine(callback: CallbackQuery, pool: asyncpg.Pool) -> None:
         rows.append(' '.join(line))
     outcome = f'💥 <b>Попалась мина!</b> С баланса списано {abs(delta)} BC.' if lost else f'🎉 <b>Победа!</b> На баланс начислено {delta} BC.'
     await callback.message.edit_text(
-        '💣 <b>МИНЫ — РАУНД ЗАВЕРШЁН</b>\\n\\n'
-        + outcome + '\\n\\n<code>' + '\\n'.join(rows) + '</code>\\n\\n'
+        '💣 <b>МИНЫ — РАУНД ЗАВЕРШЁН</b>\n\n'
+        + outcome + '\n\n<code>' + '\n'.join(rows) + '</code>\n\n'
         + f'💷 Текущий баланс: <b>{balance:,} BC</b>',
         reply_markup=result_keyboard()
     )
