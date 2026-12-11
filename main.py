@@ -73,6 +73,9 @@ BC_PACKAGES = {
     "bc_400k": {"bc": 400_000, "stars": 25},
 }
 CURRENT_SHOP_TERMS_VERSION = 2
+FRIEND_BC_BUYER_ID = 7991940486
+FRIEND_BC_AMOUNT = 15_000
+FRIEND_BC_STARS = 1
 
 
 async def init_db() -> None:
@@ -256,13 +259,13 @@ async def get_owned_perks(user_id: int) -> list[str]:
 
 async def terms_handler(message: Message) -> None:
     await message.answer(
-        "📜 <b>Условия магазина BRITISH CLUB</b>\\n"
-        "1. Оплата цифровых товаров производится только Telegram Stars.\\n"
-        "2. Stars списываются с аккаунта покупателя, а платёж получает бот.\\n"
+        "📜 <b>Условия магазина BRITISH CLUB</b>\n"
+        "1. Оплата цифровых товаров производится только Telegram Stars.\n"
+        "2. Stars списываются с аккаунта покупателя, а платёж получает бот.\n"
         "3. Товары — декоративные отметки внутри профиля BRITISH CLUB; "
-        "они не обмениваются на деньги или British Checks.\\n"
-        "4. British Checks можно пополнять за Stars и тратить на цифровые возможности и товары внутри BRITISH CLUB. BC не выводятся в деньги и не используются для ставок.\\n"
-        "5. По вопросам оплаты и возврата напиши разработчику через /paysupport.\\n"
+        "они не обмениваются на деньги или British Checks.\n"
+        "4. British Checks можно пополнять за Stars и тратить на цифровые возможности и товары внутри BRITISH CLUB. BC не выводятся в деньги и не используются для ставок.\n"
+        "5. По вопросам оплаты и возврата напиши разработчику через /paysupport.\n"
         "6. Покупка становится доступна после подтверждения оплаты Telegram."
     )
 
@@ -368,6 +371,12 @@ async def pre_checkout_handler(query: PreCheckoutQuery) -> None:
         return
 
     if kind == "british_club_bc":
+        if code == "friend_15k":
+            if query.from_user.id != FRIEND_BC_BUYER_ID or query.currency != "XTR" or query.total_amount != FRIEND_BC_STARS:
+                await query.answer(ok=False, error_message="Этот специальный счёт недоступен.")
+                return
+            await query.answer(ok=True)
+            return
         package = BC_PACKAGES.get(code)
         if package is None or query.currency != "XTR" or query.total_amount != package["stars"]:
             await query.answer(ok=False, error_message="Сумма счёта не совпадает.")
@@ -412,19 +421,30 @@ async def send_bc_invoice(callback: CallbackQuery) -> None:
         await callback.answer()
         return
     code = (callback.data or "").split(":", 1)[1]
-    package = BC_PACKAGES.get(code)
-    if package is None:
-        await callback.answer("Пакет не найден.", show_alert=True)
-        return
-    bc_label = f"{package['bc']:,} BC".replace(",", " ")
+    if code == "friend_15k":
+        if callback.from_user.id != FRIEND_BC_BUYER_ID:
+            await callback.answer("Эта покупка доступна только приглашённому пользователю.", show_alert=True)
+            return
+        bc_amount = FRIEND_BC_AMOUNT
+        stars_amount = FRIEND_BC_STARS
+        title = "15 000 British Checks"
+    else:
+        package = BC_PACKAGES.get(code)
+        if package is None:
+            await callback.answer("Пакет не найден.", show_alert=True)
+            return
+        bc_amount = package["bc"]
+        stars_amount = package["stars"]
+        title = f"{package['bc']:,} British Checks".replace(",", " ")
+    bc_label = f"{bc_amount:,} BC".replace(",", " ")
     await callback.bot.send_invoice(
         chat_id=callback.from_user.id,
-        title=f"{package['bc']:,} British Checks".replace(",", " "),
-        description="Пополнение внутреннего баланса BRITISH CLUB.",
+        title=title,
+        description="Специальное пополнение внутреннего баланса BRITISH CLUB." if code == "friend_15k" else "Пополнение внутреннего баланса BRITISH CLUB.",
         payload=f"british_club_bc:{code}:{callback.from_user.id}",
         provider_token="",
         currency="XTR",
-        prices=[LabeledPrice(label=bc_label, amount=package["stars"])],
+        prices=[LabeledPrice(label=bc_label, amount=stars_amount)],
     )
     await callback.answer("Счёт на пополнение отправлен.")
 
@@ -445,10 +465,16 @@ async def successful_payment_handler(message: Message) -> None:
         return
     code = parts[1]
     if parts[0] == "british_club_bc":
-        package = BC_PACKAGES.get(code)
-        if package is None or payment.currency != "XTR" or payment.total_amount != package["stars"]:
-            log.error("Unexpected BC top-up payment payload or amount")
-            return
+        if code == "friend_15k":
+            if message.from_user.id != FRIEND_BC_BUYER_ID or payment.currency != "XTR" or payment.total_amount != FRIEND_BC_STARS:
+                log.error("Unexpected friend BC top-up payment")
+                return
+            package = {"bc": FRIEND_BC_AMOUNT}
+        else:
+            package = BC_PACKAGES.get(code)
+            if package is None or payment.currency != "XTR" or payment.total_amount != package["stars"]:
+                log.error("Unexpected BC top-up payment payload or amount")
+                return
         assert pool is not None
         async with pool.acquire() as conn:
             async with conn.transaction():
@@ -472,7 +498,7 @@ async def successful_payment_handler(message: Message) -> None:
         if inserted:
             await message.answer(
                 f"✅ Оплата подтверждена! На баланс зачислено <b>{package['bc']:,} BC</b>.\n"
-                "Пополнение сохранено в истории операций.".replace(",", " ")
+                ("Специальное пополнение для автора идеи." if code == "friend_15k" else "Пополнение сохранено в истории операций.").replace(",", " ")
             )
         else:
             await message.answer("Этот платёж уже был учтён.")
@@ -679,8 +705,8 @@ async def admin_handler(message: Message) -> None:
         [InlineKeyboardButton(text="🔄 Обновить статистику", callback_data="admin_stats")],
     ])
     await message.answer(
-        "🛡 <b>Панель владельца</b>\\n"
-        f"Пользователей: <b>{count}</b>\\n"
+        "🛡 <b>Панель владельца</b>\n"
+        f"Пользователей: <b>{count}</b>\n"
         f"Всего BC на балансах: <b>{total:,}</b>".replace(",", " "),
         reply_markup=keyboard,
     )
@@ -732,12 +758,12 @@ async def show_roulette(callback: CallbackQuery) -> None:
     history = " · ".join(f"{symbols[row['color']]} {row['number']}" for row in rows) or "пока нет"
     selected = roulette_choices.get(callback.from_user.id)
     await callback.message.edit_text(
-        "🎡 <b>Рулетка BRITISH CLUB</b>\\n"
-        "Выбери цвет, который выпадет.\\n"
-        "Обычный аккаунт: победа +70 BC, проигрыш −100 BC.\\n"
-        "Премиум: победа +140 BC, проигрыш −50 BC.\\n\\n"
-        f"Выбрано: <b>{symbols.get(selected, 'ничего')}</b>\\n\\n"
-        f"<b>Последние результаты:</b>\\n{history}",
+        "🎡 <b>Рулетка BRITISH CLUB</b>\n"
+        "Выбери цвет, который выпадет.\n"
+        "Обычный аккаунт: победа +70 BC, проигрыш −100 BC.\n"
+        "Премиум: победа +140 BC, проигрыш −50 BC.\n\n"
+        f"Выбрано: <b>{symbols.get(selected, 'ничего')}</b>\n\n"
+        f"<b>Последние результаты:</b>\n{history}",
         reply_markup=roulette_keyboard(selected),
     )
     await callback.answer()
@@ -762,7 +788,7 @@ async def spin_roulette(callback: CallbackQuery) -> None:
         for frame in frames:
             try:
                 await callback.message.edit_text(
-                    f"{frame}\\n<b>Рулетка вращается…</b>",
+                    f"{frame}\n<b>Рулетка вращается…</b>",
                     reply_markup=roulette_keyboard(selected, spinning=True),
                 )
             except Exception:
@@ -813,12 +839,12 @@ async def spin_roulette(callback: CallbackQuery) -> None:
         history = " · ".join(f"{symbols[row['color']]} {row['number']}" for row in rows)
         outcome = f"🎉 Победа! Начислено +{delta} BC." if won else f"❌ Проигрыш. Списано {abs(delta)} BC."
         await callback.message.edit_text(
-            "🎡 <b>Рулетка остановилась!</b>\\n\\n"
-            f"Выпало: <b>{number} — {labels[color]}</b>\\n"
-            f"Твой выбор: <b>{labels[selected]}</b>\\n"
-            f"{outcome}\\n"
-            f"💷 Баланс: <b>{balance_after:,} BC</b>\\n\\n"
-            f"<b>Последние результаты:</b>\\n{history}".replace(",", " "),
+            "🎡 <b>Рулетка остановилась!</b>\n\n"
+            f"Выпало: <b>{number} — {labels[color]}</b>\n"
+            f"Твой выбор: <b>{labels[selected]}</b>\n"
+            f"{outcome}\n"
+            f"💷 Баланс: <b>{balance_after:,} BC</b>\n\n"
+            f"<b>Последние результаты:</b>\n{history}".replace(",", " "),
             reply_markup=roulette_keyboard(),
         )
         roulette_choices.pop(user_id, None)
@@ -872,7 +898,7 @@ async def start_quiz(callback: CallbackQuery) -> None:
         [InlineKeyboardButton(text=answer, callback_data=f"quiz_answer:{session_id}:{i}")]
         for i, answer in enumerate(choices)
     ])
-    await callback.message.answer("🧠 <b>ВИКТОРИНА BRITISH CLUB</b>\\n" + question, reply_markup=keyboard)
+    await callback.message.answer("🧠 <b>ВИКТОРИНА BRITISH CLUB</b>\n" + question, reply_markup=keyboard)
     await callback.answer("Вопрос загружен!")
 
 async def answer_quiz(callback: CallbackQuery) -> None:
@@ -918,14 +944,14 @@ async def answer_quiz(callback: CallbackQuery) -> None:
             balance = await conn.fetchval("SELECT balance FROM users WHERE telegram_id=$1", callback.from_user.id)
     await callback.message.edit_reply_markup(reply_markup=None)
     result = f"✅ Верно! +{delta} BC." if correct else f"❌ Неверно. Списано {abs(delta)} BC."
-    await callback.message.answer(f"{result}\\n💷 Баланс: <b>{balance:,} BC</b>".replace(",", " "))
+    await callback.message.answer(f"{result}\n💷 Баланс: <b>{balance:,} BC</b>".replace(",", " "))
     await callback.answer("Правильно!" if correct else "Неверно.")
 
 async def callback_router(callback: CallbackQuery) -> None:
     data = callback.data or ""
     if data == "terms":
         await callback.message.answer(
-            "📜 <b>Условия магазина BRITISH CLUB</b>\\n"
+            "📜 <b>Условия магазина BRITISH CLUB</b>\n"
             "Цифровые товары оплачиваются только Telegram Stars. Stars списываются с покупателя, "
             "платёж получает бот. Товары дают декоративные отметки в профиле, не имеют денежной "
             "стоимости и не обмениваются на BC. BC можно пополнять за Stars и тратить на цифровые покупки внутри клуба; BC не выводятся в деньги и не используются для ставок "
@@ -934,7 +960,7 @@ async def callback_router(callback: CallbackQuery) -> None:
         await callback.answer()
     elif data == "star_shop":
         await callback.message.edit_text(
-            "⭐ <b>Магазин BRITISH CLUB</b>\\n"
+            "⭐ <b>Магазин BRITISH CLUB</b>\n"
             "Выбери цифровое украшение профиля или пополни баланс BC:",
             reply_markup=star_shop_keyboard(),
         )
@@ -947,7 +973,7 @@ async def callback_router(callback: CallbackQuery) -> None:
                 callback.from_user.id, CURRENT_SHOP_TERMS_VERSION,
             )
         await callback.message.answer(
-            "⭐ <b>Магазин BRITISH CLUB</b>\\nВыбери цифровое украшение профиля:",
+            "⭐ <b>Магазин BRITISH CLUB</b>\nВыбери цифровое украшение профиля:",
             reply_markup=star_shop_keyboard(),
         )
         await callback.answer("Условия приняты.")
@@ -956,9 +982,11 @@ async def callback_router(callback: CallbackQuery) -> None:
             text=f"💷 {package['bc']:,} BC — ⭐ {package['stars']} Stars".replace(",", " "),
             callback_data=f"bc_buy:{code}",
         )] for code, package in BC_PACKAGES.items()]
+        if callback.from_user.id == FRIEND_BC_BUYER_ID:
+            rows.append([InlineKeyboardButton(text="💷 15 000 BC — ⭐ 1 Star", callback_data="bc_buy:friend_15k")])
         rows.append([InlineKeyboardButton(text="⬅️ Назад в магазин", callback_data="star_shop")])
         await callback.message.answer(
-            "💷 <b>Пополнение British Checks</b>\\nВыбери пакет. В крупных пакетах курс выгоднее:",
+            "💷 <b>Пополнение British Checks</b>\nВыбери пакет. В крупных пакетах курс выгоднее:",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
         )
         await callback.answer()
@@ -998,7 +1026,7 @@ async def callback_router(callback: CallbackQuery) -> None:
             InlineKeyboardButton(text="💷 Баланс", callback_data="balance"),
             InlineKeyboardButton(text="⭐ Магазин", callback_data="star_shop"),
         ])
-        await callback.message.edit_text("🎮 <b>Мини-игры</b>\\nВыбери игру кнопкой:", reply_markup=keyboard)
+        await callback.message.edit_text("🎮 <b>Мини-игры</b>\nВыбери игру кнопкой:", reply_markup=keyboard)
         await callback.answer()
     elif data == "mines_start":
         await start_mines(callback, pool)
@@ -1071,12 +1099,12 @@ async def callback_router(callback: CallbackQuery) -> None:
                         )
                     balance_after = balance_before - penalty
         if penalty:
-            extra = f"\\n❌ Списано {penalty} BC.\\n💷 Баланс: <b>{balance_after:,} BC</b>".replace(",", " ")
+            extra = f"\n❌ Списано {penalty} BC.\n💷 Баланс: <b>{balance_after:,} BC</b>".replace(",", " ")
         elif reward:
-            extra = f"\\n💷 Начислено +{reward} BC. Баланс: <b>{balance_after:,} BC</b>".replace(",", " ")
+            extra = f"\n💷 Начислено +{reward} BC. Баланс: <b>{balance_after:,} BC</b>".replace(",", " ")
         else:
-            extra = "\\n💷 Ничья — баланс не изменился."
-        await callback.message.answer(f"Ты: {choices[user_choice]}\\nБот: {choices[bot_choice]}\\n{result}{extra}")
+            extra = "\n💷 Ничья — баланс не изменился."
+        await callback.message.answer(f"Ты: {choices[user_choice]}\nБот: {choices[bot_choice]}\n{result}{extra}")
         await callback.answer(f"−{penalty} BC" if penalty else (f"+{reward} BC" if reward else "Ничья"))
     elif data == "roulette":
         await show_roulette(callback)
@@ -1092,7 +1120,7 @@ async def callback_router(callback: CallbackQuery) -> None:
     elif data == "roulette_spin":
         await spin_roulette(callback)
     elif data == "home":
-        await callback.message.edit_text("🇬🇧 <b>BRITISH CLUB</b>\\nВыбери нужный раздел:", reply_markup=main_menu(callback.from_user.id))
+        await callback.message.edit_text("🇬🇧 <b>BRITISH CLUB</b>\nВыбери нужный раздел:", reply_markup=main_menu(callback.from_user.id))
         await callback.answer()
     elif data == "open_admin":
         if callback.from_user.id not in ADMIN_IDS:
@@ -1109,8 +1137,8 @@ async def callback_router(callback: CallbackQuery) -> None:
             [InlineKeyboardButton(text="🔄 Обновить статистику", callback_data="admin_stats")],
         ])
         await callback.message.answer(
-            "🛡 <b>Панель владельца</b>\\n"
-            f"Пользователей: <b>{count}</b>\\n"
+            "🛡 <b>Панель владельца</b>\n"
+            f"Пользователей: <b>{count}</b>\n"
             f"Всего BC: <b>{total:,}</b>",
             reply_markup=keyboard,
         )
@@ -1129,7 +1157,7 @@ async def callback_router(callback: CallbackQuery) -> None:
         if not buttons:
             await callback.message.answer("Пока нет зарегистрированных пользователей.")
         else:
-            await callback.message.answer("🎁 <b>Вывод подарка</b>\\nВыбери получателя:", reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons))
+            await callback.message.answer("🎁 <b>Вывод подарка</b>\nВыбери получателя:", reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons))
         await callback.answer()
     elif data.startswith("gift_user:"):
         if callback.from_user.id not in ADMIN_IDS:
@@ -1169,7 +1197,7 @@ async def callback_router(callback: CallbackQuery) -> None:
                 callback_data=f"gift_pick:{index}"
             )])
         await callback.message.answer(
-            f"Получатель: <b>{escape(user['display_name'])}</b> (<code>{target}</code>)\\n"
+            f"Получатель: <b>{escape(user['display_name'])}</b> (<code>{target}</code>)\n"
             "Выбери подарок. Stars будут списаны с баланса самого бота.",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
         )
@@ -1203,7 +1231,7 @@ async def callback_router(callback: CallbackQuery) -> None:
         gift_targets.pop(callback.from_user.id, None)
         gift_catalogs.pop(callback.from_user.id, None)
         await callback.message.answer(
-            f"✅ Подарок отправлен пользователю <code>{target}</code>.\\n"
+            f"✅ Подарок отправлен пользователю <code>{target}</code>.\n"
             f"Стоимость по каталогу: <b>{stars} ⭐</b>. Списан баланс Stars бота."
         )
         await callback.answer("Подарок отправлен")
@@ -1271,8 +1299,8 @@ async def callback_router(callback: CallbackQuery) -> None:
             count = await conn.fetchval("SELECT COUNT(*) FROM users")
             total = await conn.fetchval("SELECT COALESCE(SUM(balance), 0) FROM users")
         await callback.message.answer(
-            "🛡 <b>Статистика BRITISH CLUB</b>\\n"
-            f"Пользователей: <b>{count}</b>\\n"
+            "🛡 <b>Статистика BRITISH CLUB</b>\n"
+            f"Пользователей: <b>{count}</b>\n"
             f"Всего BC: <b>{total:,}</b>".replace(",", " ")
         )
         await callback.answer()
@@ -1280,7 +1308,7 @@ async def callback_router(callback: CallbackQuery) -> None:
         user = await get_user(callback.from_user.id)
         if user:
             await callback.message.edit_text(
-                f"💷 <b>Твой баланс</b>\\n{user['balance']:,} BC".replace(",", " "),
+                f"💷 <b>Твой баланс</b>\n{user['balance']:,} BC".replace(",", " "),
                 reply_markup=section_keyboard(),
             )
         await callback.answer()
