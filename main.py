@@ -55,6 +55,7 @@ gift_targets: dict[int, int] = {}
 gift_catalogs: dict[int, list] = {}
 roulette_choices: dict[int, str] = {}
 roulette_spinning: set[int] = set()
+race_picks: dict[int, dict[str, str]] = {}
 
 # Digital, non-gambling perks. Telegram Stars are never converted into BC.
 STAR_PRODUCTS = {
@@ -1024,6 +1025,9 @@ async def callback_router(callback: CallbackQuery) -> None:
             [InlineKeyboardButton(text="✂️ Камень, ножницы, бумага", callback_data="game_rps")],
             [InlineKeyboardButton(text="💣 Мины", callback_data="mines_start")],
             [InlineKeyboardButton(text="🗝 Три двери", callback_data="game_doors")],
+            [InlineKeyboardButton(text="🎰 Однорукий бандит", callback_data="game_slots")],
+            [InlineKeyboardButton(text="🎁 Сундук", callback_data="game_chest")],
+            [InlineKeyboardButton(text="🏇 Скачки", callback_data="game_race")],
             [InlineKeyboardButton(text="⬅️ Главное меню", callback_data="home")],
         ])
         keyboard.inline_keyboard.append([InlineKeyboardButton(text="🎡 Рулетка", callback_data="roulette")])
@@ -1111,6 +1115,119 @@ async def callback_router(callback: CallbackQuery) -> None:
             extra = "\n💷 Ничья — баланс не изменился."
         await callback.message.answer(f"Ты: {choices[user_choice]}\nБот: {choices[bot_choice]}\n{result}{extra}")
         await callback.answer(f"−{penalty} BC" if penalty else (f"+{reward} BC" if reward else "Ничья"))
+    elif data == "game_slots":
+        keyboard = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="🎰 Крутить барабаны", callback_data="slot_spin")],
+            [InlineKeyboardButton(text="⬅️ К играм", callback_data="games")],
+        ])
+        await callback.message.answer(
+            "🎰 <b>ОДНОРУКИЙ БАНДИТ</b>\\n"
+            "Нажми кнопку, чтобы запустить три барабана. Сейчас это демонстрационный режим: баланс BC не меняется.",
+            reply_markup=keyboard,
+        )
+        await callback.answer()
+    elif data == "slot_spin":
+        symbols = ["🍒", "🍋", "🔔", "⭐", "7️⃣", "🍀"]
+        result = [random.choice(symbols) for _ in range(3)]
+        if len(set(result)) == 1:
+            outcome = "Три одинаковых символа!"
+        elif len(set(result)) == 2:
+            outcome = "Два символа совпали!"
+        else:
+            outcome = "На этот раз комбинация не совпала."
+        await callback.message.answer(
+            f"🎰 <b>{' | '.join(result)}</b>\\n{outcome}\\nБаланс BC не изменён.",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="🔄 Ещё раз", callback_data="slot_spin")],
+                [InlineKeyboardButton(text="⬅️ К играм", callback_data="games")],
+            ]),
+        )
+        await callback.answer("Барабаны остановились.")
+    elif data == "game_chest":
+        keyboard = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text=f"🎁 Сундук {i}", callback_data=f"chest_open:{i}") for i in range(1, 4)],
+            [InlineKeyboardButton(text=f"📦 Сундук {i}", callback_data=f"chest_open:{i}") for i in range(4, 6)],
+            [InlineKeyboardButton(text="⬅️ К играм", callback_data="games")],
+        ])
+        await callback.message.answer(
+            "🎁 <b>ПЯТЬ СУНДУКОВ</b>\\nВыбери один и посмотри, что внутри. Деморежим: BC не списываются и не начисляются.",
+            reply_markup=keyboard,
+        )
+        await callback.answer()
+    elif data.startswith("chest_open:"):
+        try:
+            chest_number = int(data.split(":", 1)[1])
+        except ValueError:
+            await callback.answer("Некорректный сундук.", show_alert=True)
+            return
+        if chest_number not in range(1, 6):
+            await callback.answer("Такого сундука нет.", show_alert=True)
+            return
+        contents = [
+            "👑 Старинная корона",
+            "💎 Сапфир из королевской сокровищницы",
+            "🗝 Ключ от закрытого крыла дворца",
+            "📜 Письмо с королевской печатью",
+            "🪙 Старинная памятная монета",
+            "🕸 Пустой сундук — только паутина!",
+        ]
+        found = random.choice(contents)
+        await callback.message.answer(
+            f"🎁 Ты открыл сундук №{chest_number}.\\nВнутри: <b>{found}</b>\\nБаланс BC не изменён.",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="🎁 Выбрать другой сундук", callback_data="game_chest")],
+                [InlineKeyboardButton(text="⬅️ К играм", callback_data="games")],
+            ]),
+        )
+        await callback.answer("Сундук открыт!")
+    elif data == "game_race":
+        keyboard = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="🐎 Гнедой", callback_data="race_pick:Гнедой"),
+             InlineKeyboardButton(text="🏇 Вороной", callback_data="race_pick:Вороной")],
+            [InlineKeyboardButton(text="🐴 Серый", callback_data="race_pick:Серый"),
+             InlineKeyboardButton(text="🐎 Рыжий", callback_data="race_pick:Рыжий")],
+            [InlineKeyboardButton(text="⬅️ К играм", callback_data="games")],
+        ])
+        await callback.message.answer(
+            "🏇 <b>СКАЧКИ</b>\\nВыбери лошадь и запусти заезд. Деморежим: баланс BC не меняется.",
+            reply_markup=keyboard,
+        )
+        await callback.answer()
+    elif data.startswith("race_pick:"):
+        horse = data.split(":", 1)[1]
+        if horse not in {"Гнедой", "Вороной", "Серый", "Рыжий"}:
+            await callback.answer("Неизвестный участник.", show_alert=True)
+            return
+        race_id = secrets.token_hex(3)
+        race_picks[callback.from_user.id] = {"horse": horse, "race_id": race_id}
+        await callback.message.answer(
+            f"🏇 Ты выбрал: <b>{horse}</b>. Готов к старту?",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="🏁 Начать заезд", callback_data=f"race_start:{race_id}")],
+                [InlineKeyboardButton(text="⬅️ К играм", callback_data="games")],
+            ]),
+        )
+        await callback.answer("Участник выбран.")
+    elif data.startswith("race_start:"):
+        race_id = data.split(":", 1)[1]
+        selection = race_picks.get(callback.from_user.id)
+        if not selection or selection["race_id"] != race_id:
+            await callback.answer("Сначала выбери участника заново.", show_alert=True)
+            return
+        horses = ["Гнедой", "Вороной", "Серый", "Рыжий"]
+        random.shuffle(horses)
+        winner = horses[0]
+        order = " → ".join(horses)
+        result = "🏆 Твоя лошадь победила!" if winner == selection["horse"] else f"🏁 Победитель: {winner}."
+        race_picks.pop(callback.from_user.id, None)
+        await callback.message.answer(
+            f"🏇 <b>РЕЗУЛЬТАТ ЗАЕЗДА</b>\\n{order}\\n{result}\\nБаланс BC не изменён.",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="🔄 Новый заезд", callback_data="game_race")],
+                [InlineKeyboardButton(text="⬅️ К играм", callback_data="games")],
+            ]),
+        )
+        await callback.answer("Заезд завершён.")
     elif data == "roulette":
         await show_roulette(callback)
     elif data.startswith("roulette_pick:"):
@@ -1403,7 +1520,7 @@ def main() -> None:
     dp.message.register(terms_handler, Command("terms"))
     dp.callback_query.register(support_callback, F.data == "support")
     dp.callback_query.register(admin_reply_callback, F.data.startswith("reply:"))
-    dp.callback_query.register(callback_router, F.data.in_({"open_admin", "balance", "profile", "games", "game_doors", "clans_help", "bonus_claim", "check_subscription", "game_quiz", "game_rps", "home", "roulette", "roulette_spin", "admin_users", "admin_credit_users", "admin_gift_users", "admin_stats", "star_shop", "star_terms_accept", "terms", "mines_start", "bc_shop"}) | F.data.startswith("quiz_answer:") | F.data.startswith("roulette_pick:") | F.data.startswith("mine:") | F.data.startswith("door:") | F.data.startswith("star_buy:") | F.data.startswith("bc_buy:") | F.data.startswith("rps_") | F.data.startswith("pick_user:") | F.data.startswith("credit_amount:") | F.data.startswith("gift_user:") | F.data.startswith("gift_pick:"))
+    dp.callback_query.register(callback_router, F.data.in_({"open_admin", "balance", "profile", "games", "game_doors", "clans_help", "bonus_claim", "check_subscription", "game_quiz", "game_rps", "home", "roulette", "roulette_spin", "admin_users", "admin_credit_users", "admin_gift_users", "admin_stats", "star_shop", "star_terms_accept", "terms", "mines_start", "bc_shop", "game_slots", "game_chest", "game_race"}) | F.data.startswith("slot_spin") | F.data.startswith("chest_open:") | F.data.startswith("race_pick:") | F.data.startswith("race_start:") | F.data.startswith("quiz_answer:") | F.data.startswith("roulette_pick:") | F.data.startswith("mine:") | F.data.startswith("door:") | F.data.startswith("star_buy:") | F.data.startswith("bc_buy:") | F.data.startswith("rps_") | F.data.startswith("pick_user:") | F.data.startswith("credit_amount:") | F.data.startswith("gift_user:") | F.data.startswith("gift_pick:"))
     dp.message.register(successful_payment_handler, F.successful_payment)
     dp.pre_checkout_query.register(pre_checkout_handler)
     dp.message.register(text_router, F.text)
