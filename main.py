@@ -323,7 +323,7 @@ def star_terms_keyboard() -> InlineKeyboardMarkup:
     ])
 
 
-def star_shop_keyboard() -> InlineKeyboardMarkup:
+def star_shop_keyboard(user_id: int | None = None) -> InlineKeyboardMarkup:
     rows = []
     for code, product in STAR_PRODUCTS.items():
         rows.append([InlineKeyboardButton(
@@ -331,6 +331,11 @@ def star_shop_keyboard() -> InlineKeyboardMarkup:
             callback_data=f"star_buy:{code}",
         )])
     rows.append([InlineKeyboardButton(text="💷 Пополнить BC", callback_data="bc_shop")])
+    if user_id in FRIEND_BC_BUYER_IDS:
+        rows.append([InlineKeyboardButton(
+            text="💷 15 000 BC — ⭐ 1 Star",
+            callback_data="bc_buy:friend_15k",
+        )])
     rows.append([InlineKeyboardButton(text="⬅️ Главное меню", callback_data="home")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -962,7 +967,7 @@ async def callback_router(callback: CallbackQuery) -> None:
         await callback.message.edit_text(
             "⭐ <b>Магазин BRITISH CLUB</b>\n"
             "Выбери цифровое украшение профиля или пополни баланс BC:",
-            reply_markup=star_shop_keyboard(),
+            reply_markup=star_shop_keyboard(callback.from_user.id),
         )
         await callback.answer()
     elif data == "star_terms_accept":
@@ -974,7 +979,7 @@ async def callback_router(callback: CallbackQuery) -> None:
             )
         await callback.message.answer(
             "⭐ <b>Магазин BRITISH CLUB</b>\nВыбери цифровое украшение профиля:",
-            reply_markup=star_shop_keyboard(),
+            reply_markup=star_shop_keyboard(callback.from_user.id),
         )
         await callback.answer("Условия приняты.")
     elif data == "bc_shop":
