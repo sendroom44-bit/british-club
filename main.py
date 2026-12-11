@@ -1110,21 +1110,28 @@ async def callback_router(callback: CallbackQuery) -> None:
         ])
         await callback.message.answer(
             "🎰 <b>ОДНОРУКИЙ БАНДИТ</b>\n"
-            "Нажми кнопку, чтобы запустить три барабана. Сейчас это демонстрационный режим: баланс BC не меняется.",
+            "Три одинаковых символа — победа (+70 BC). Любая другая комбинация — проигрыш (−100 BC).",
             reply_markup=keyboard,
         )
         await callback.answer()
     elif data == "slot_spin":
         symbols = ["🍒", "🍋", "🔔", "⭐", "7️⃣", "🍀"]
         result = [random.choice(symbols) for _ in range(3)]
-        if len(set(result)) == 1:
-            outcome = "Три одинаковых символа!"
-        elif len(set(result)) == 2:
-            outcome = "Два символа совпали!"
-        else:
-            outcome = "На этот раз комбинация не совпала."
+        won = len(set(result)) == 1
+        outcome = "Три одинаковых символа! Победа: +70 BC." if won else "Комбинация не совпала. Проигрыш: −100 BC."
+        delta = 70 if won else -100
+        assert pool is not None
+        async with pool.acquire() as conn:
+            async with conn.transaction():
+                balance_before = await conn.fetchval("SELECT balance FROM users WHERE telegram_id=$1 FOR UPDATE", callback.from_user.id)
+                if balance_before is None:
+                    await callback.answer("Сначала отправь /start.", show_alert=True)
+                    return
+                await conn.execute("UPDATE users SET balance=balance+$1 WHERE telegram_id=$2", delta, callback.from_user.id)
+                await conn.execute("INSERT INTO wallet_transactions (user_id, amount, reason) VALUES ($1,$2,$3)", callback.from_user.id, delta, "Победа в одноруком бандите" if won else "Проигрыш в одноруком бандите")
+                balance_after = balance_before + delta
         await callback.message.answer(
-            f"🎰 <b>{' | '.join(result)}</b>\n{outcome}\nБаланс BC не изменён.",
+            f"🎰 <b>{' | '.join(result)}</b>\n{outcome}\n💷 Баланс: <b>{balance_after:,} BC</b>".replace(",", " "),
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [InlineKeyboardButton(text="🔄 Ещё раз", callback_data="slot_spin")],
                 [InlineKeyboardButton(text="⬅️ К играм", callback_data="games")],
@@ -1138,7 +1145,7 @@ async def callback_router(callback: CallbackQuery) -> None:
             [InlineKeyboardButton(text="⬅️ К играм", callback_data="games")],
         ])
         await callback.message.answer(
-            "🎁 <b>ПЯТЬ СУНДУКОВ</b>\nВыбери один и посмотри, что внутри. Деморежим: BC не списываются и не начисляются.",
+            "🎁 <b>ПЯТЬ СУНДУКОВ</b>\nНайди ценный предмет: победа (+70 BC). Пустой сундук — проигрыш (−100 BC).",
             reply_markup=keyboard,
         )
         await callback.answer()
@@ -1160,8 +1167,21 @@ async def callback_router(callback: CallbackQuery) -> None:
             "🕸 Пустой сундук — только паутина!",
         ]
         found = random.choice(contents)
+        won = found != "🕸 Пустой сундук — только паутина!"
+        delta = 70 if won else -100
+        assert pool is not None
+        async with pool.acquire() as conn:
+            async with conn.transaction():
+                balance_before = await conn.fetchval("SELECT balance FROM users WHERE telegram_id=$1 FOR UPDATE", callback.from_user.id)
+                if balance_before is None:
+                    await callback.answer("Сначала отправь /start.", show_alert=True)
+                    return
+                await conn.execute("UPDATE users SET balance=balance+$1 WHERE telegram_id=$2", delta, callback.from_user.id)
+                await conn.execute("INSERT INTO wallet_transactions (user_id, amount, reason) VALUES ($1,$2,$3)", callback.from_user.id, delta, "Победа в игре «Сундук»" if won else "Проигрыш в игре «Сундук»")
+                balance_after = balance_before + delta
+        result_text = "Победа: +70 BC." if won else "Пусто. Проигрыш: −100 BC."
         await callback.message.answer(
-            f"🎁 Ты открыл сундук №{chest_number}.\nВнутри: <b>{found}</b>\nБаланс BC не изменён.",
+            f"🎁 Ты открыл сундук №{chest_number}.\nВнутри: <b>{found}</b>\n{result_text}\n💷 Баланс: <b>{balance_after:,} BC</b>".replace(",", " "),
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [InlineKeyboardButton(text="🎁 Выбрать другой сундук", callback_data="game_chest")],
                 [InlineKeyboardButton(text="⬅️ К играм", callback_data="games")],
@@ -1177,7 +1197,7 @@ async def callback_router(callback: CallbackQuery) -> None:
             [InlineKeyboardButton(text="⬅️ К играм", callback_data="games")],
         ])
         await callback.message.answer(
-            "🏇 <b>СКАЧКИ</b>\nВыбери лошадь и запусти заезд. Деморежим: баланс BC не меняется.",
+            "🏇 <b>СКАЧКИ</b>\nЕсли выбранная лошадь придёт первой — победа (+70 BC), иначе проигрыш (−100 BC).",
             reply_markup=keyboard,
         )
         await callback.answer()
@@ -1208,8 +1228,21 @@ async def callback_router(callback: CallbackQuery) -> None:
         order = " → ".join(horses)
         result = "🏆 Твоя лошадь победила!" if winner == selection["horse"] else f"🏁 Победитель: {winner}."
         race_picks.pop(callback.from_user.id, None)
+        won = winner == selection["horse"]
+        delta = 70 if won else -100
+        assert pool is not None
+        async with pool.acquire() as conn:
+            async with conn.transaction():
+                balance_before = await conn.fetchval("SELECT balance FROM users WHERE telegram_id=$1 FOR UPDATE", callback.from_user.id)
+                if balance_before is None:
+                    await callback.answer("Сначала отправь /start.", show_alert=True)
+                    return
+                await conn.execute("UPDATE users SET balance=balance+$1 WHERE telegram_id=$2", delta, callback.from_user.id)
+                await conn.execute("INSERT INTO wallet_transactions (user_id, amount, reason) VALUES ($1,$2,$3)", callback.from_user.id, delta, "Победа в скачках" if won else "Проигрыш в скачках")
+                balance_after = balance_before + delta
+        payout_text = "Победа: +70 BC." if won else "Проигрыш: −100 BC."
         await callback.message.answer(
-            f"🏇 <b>РЕЗУЛЬТАТ ЗАЕЗДА</b>\n{order}\n{result}\nБаланс BC не изменён.",
+            f"🏇 <b>РЕЗУЛЬТАТ ЗАЕЗДА</b>\n{order}\n{result}\n{payout_text}\n💷 Баланс: <b>{balance_after:,} BC</b>".replace(",", " "),
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [InlineKeyboardButton(text="🔄 Новый заезд", callback_data="game_race")],
                 [InlineKeyboardButton(text="⬅️ К играм", callback_data="games")],
