@@ -74,6 +74,7 @@ BC_PACKAGES = {
 }
 CURRENT_SHOP_TERMS_VERSION = 2
 FRIEND_BC_BUYER_ID = 7991940486
+FRIEND_BC_BUYER_IDS = {FRIEND_BC_BUYER_ID, 8544629300}
 FRIEND_BC_AMOUNT = 15_000
 FRIEND_BC_STARS = 1
 
@@ -372,7 +373,7 @@ async def pre_checkout_handler(query: PreCheckoutQuery) -> None:
 
     if kind == "british_club_bc":
         if code == "friend_15k":
-            if query.from_user.id != FRIEND_BC_BUYER_ID or query.currency != "XTR" or query.total_amount != FRIEND_BC_STARS:
+            if query.from_user.id not in FRIEND_BC_BUYER_IDS or query.currency != "XTR" or query.total_amount != FRIEND_BC_STARS:
                 await query.answer(ok=False, error_message="Этот специальный счёт недоступен.")
                 return
             await query.answer(ok=True)
@@ -422,7 +423,7 @@ async def send_bc_invoice(callback: CallbackQuery) -> None:
         return
     code = (callback.data or "").split(":", 1)[1]
     if code == "friend_15k":
-        if callback.from_user.id != FRIEND_BC_BUYER_ID:
+        if callback.from_user.id not in FRIEND_BC_BUYER_IDS:
             await callback.answer("Эта покупка доступна только приглашённому пользователю.", show_alert=True)
             return
         bc_amount = FRIEND_BC_AMOUNT
@@ -466,7 +467,7 @@ async def successful_payment_handler(message: Message) -> None:
     code = parts[1]
     if parts[0] == "british_club_bc":
         if code == "friend_15k":
-            if message.from_user.id != FRIEND_BC_BUYER_ID or payment.currency != "XTR" or payment.total_amount != FRIEND_BC_STARS:
+            if message.from_user.id not in FRIEND_BC_BUYER_IDS or payment.currency != "XTR" or payment.total_amount != FRIEND_BC_STARS:
                 log.error("Unexpected friend BC top-up payment")
                 return
             package = {"bc": FRIEND_BC_AMOUNT}
@@ -981,7 +982,7 @@ async def callback_router(callback: CallbackQuery) -> None:
             text=f"💷 {package['bc']:,} BC — ⭐ {package['stars']} Stars".replace(",", " "),
             callback_data=f"bc_buy:{code}",
         )] for code, package in BC_PACKAGES.items()]
-        if callback.from_user.id == FRIEND_BC_BUYER_ID:
+        if callback.from_user.id in FRIEND_BC_BUYER_IDS:
             rows.append([InlineKeyboardButton(text="💷 15 000 BC — ⭐ 1 Star", callback_data="bc_buy:friend_15k")])
         rows.append([InlineKeyboardButton(text="⬅️ Назад в магазин", callback_data="star_shop")])
         await callback.message.answer(
