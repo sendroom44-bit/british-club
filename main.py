@@ -62,7 +62,7 @@ STAR_PRODUCTS = {
     "profile_style": {"title": "Подпись клуба", "description": "Особая подпись в профиле BRITISH CLUB.", "stars": 25},
     "club_badge": {"title": "Значок клуба", "description": "Постоянный декоративный значок в профиле.", "stars": 50},
     "royal_theme": {"title": "Королевский титул", "description": "Особый титул в профиле BRITISH CLUB.", "stars": 75},
-    "premium_25d": {"title": "Премиум на 25 дней", "description": "25 дней премиум-статуса: +5 000 BC, ежедневный бонус ×3, потери в играх на 50% ниже, выигрыши ×2.", "stars": 25},
+    "premium_25d": {"title": "Премиум на 25 дней", "description": "25 дней премиум-статуса: +5 000 BC и ежедневный бонус ×3.", "stars": 25},
 }
 
 # BC packages: larger packs provide a better exchange rate.
@@ -767,8 +767,7 @@ async def show_roulette(callback: CallbackQuery) -> None:
     await callback.message.edit_text(
         "🎡 <b>Рулетка BRITISH CLUB</b>\n"
         "Выбери цвет, который выпадет.\n"
-        "Обычный аккаунт: победа +70 BC, проигрыш −100 BC.\n"
-        "Премиум: победа +140 BC, проигрыш −50 BC.\n\n"
+        "За победу начисляется +70 BC, за проигрыш списывается −100 BC.\n\n"
         f"Выбрано: <b>{symbols.get(selected, 'ничего')}</b>\n\n"
         f"<b>Последние результаты:</b>\n{history}",
         reply_markup=roulette_keyboard(selected),
@@ -819,14 +818,8 @@ async def spin_roulette(callback: CallbackQuery) -> None:
                     roulette_choices.pop(user_id, None)
                     await callback.message.answer("Сначала отправь /start.")
                     return
-                premium = await conn.fetchval(
-                    "SELECT premium_until > NOW() FROM users WHERE telegram_id=$1", user_id
-                )
                 won = color == selected
-                if won:
-                    delta = (140 if premium else 70) + await channel_bonus(callback.bot, user_id)
-                else:
-                    delta = -min(50 if premium else 100, balance_before)
+                delta = 70 if won else -100
                 if delta:
                     await conn.execute("UPDATE users SET balance=balance+$1 WHERE telegram_id=$2", delta, user_id)
                     reason = "Победа в рулетке" if won else "Проигрыш в рулетке"
@@ -935,13 +928,10 @@ async def answer_quiz(callback: CallbackQuery) -> None:
             balance_before = await conn.fetchval(
                 "SELECT balance FROM users WHERE telegram_id=$1 FOR UPDATE", callback.from_user.id
             )
-            premium = await conn.fetchval(
-                "SELECT premium_until > NOW() FROM users WHERE telegram_id=$1", callback.from_user.id
-            )
             if correct:
-                delta = (140 if premium else 70) + await channel_bonus(callback.bot, callback.from_user.id)
+                delta = 70
             else:
-                delta = -min(50 if premium else 100, balance_before or 0)
+                delta = -100
             if delta:
                 await conn.execute("UPDATE users SET balance=balance+$1 WHERE telegram_id=$2", delta, callback.from_user.id)
                 await conn.execute(
@@ -1080,8 +1070,7 @@ async def callback_router(callback: CallbackQuery) -> None:
             assert pool is not None
             async with pool.acquire() as conn:
                 async with conn.transaction():
-                    premium = await conn.fetchval("SELECT premium_until > NOW() FROM users WHERE telegram_id=$1", callback.from_user.id)
-                    reward = (140 if premium else 70) + await channel_bonus(callback.bot, callback.from_user.id)
+                    reward = 70
                     await conn.execute("UPDATE users SET balance=balance+$1 WHERE telegram_id=$2", reward, callback.from_user.id)
                     await conn.execute("INSERT INTO wallet_transactions (user_id, amount, reason) VALUES ($1, $2, 'Победа в Камень, ножницы, бумага')", callback.from_user.id, reward)
                     balance_after = await conn.fetchval("SELECT balance FROM users WHERE telegram_id=$1", callback.from_user.id)
@@ -1098,8 +1087,7 @@ async def callback_router(callback: CallbackQuery) -> None:
                         await callback.message.answer("Сначала отправь /start.")
                         await callback.answer()
                         return
-                    premium = await conn.fetchval("SELECT premium_until > NOW() FROM users WHERE telegram_id=$1", callback.from_user.id)
-                    penalty = min(50 if premium else 100, balance_before)
+                    penalty = 100
                     if penalty:
                         await conn.execute("UPDATE users SET balance=balance-$1 WHERE telegram_id=$2", penalty, callback.from_user.id)
                         await conn.execute(
