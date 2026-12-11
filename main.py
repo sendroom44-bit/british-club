@@ -1121,7 +1121,7 @@ async def callback_router(callback: CallbackQuery) -> None:
             [InlineKeyboardButton(text="⬅️ К играм", callback_data="games")],
         ])
         await callback.message.answer(
-            "🎰 <b>ОДНОРУКИЙ БАНДИТ</b>\\n"
+            "🎰 <b>ОДНОРУКИЙ БАНДИТ</b>\n"
             "Нажми кнопку, чтобы запустить три барабана. Сейчас это демонстрационный режим: баланс BC не меняется.",
             reply_markup=keyboard,
         )
@@ -1136,7 +1136,7 @@ async def callback_router(callback: CallbackQuery) -> None:
         else:
             outcome = "На этот раз комбинация не совпала."
         await callback.message.answer(
-            f"🎰 <b>{' | '.join(result)}</b>\\n{outcome}\\nБаланс BC не изменён.",
+            f"🎰 <b>{' | '.join(result)}</b>\n{outcome}\nБаланс BC не изменён.",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [InlineKeyboardButton(text="🔄 Ещё раз", callback_data="slot_spin")],
                 [InlineKeyboardButton(text="⬅️ К играм", callback_data="games")],
@@ -1150,7 +1150,7 @@ async def callback_router(callback: CallbackQuery) -> None:
             [InlineKeyboardButton(text="⬅️ К играм", callback_data="games")],
         ])
         await callback.message.answer(
-            "🎁 <b>ПЯТЬ СУНДУКОВ</b>\\nВыбери один и посмотри, что внутри. Деморежим: BC не списываются и не начисляются.",
+            "🎁 <b>ПЯТЬ СУНДУКОВ</b>\nВыбери один и посмотри, что внутри. Деморежим: BC не списываются и не начисляются.",
             reply_markup=keyboard,
         )
         await callback.answer()
@@ -1173,7 +1173,7 @@ async def callback_router(callback: CallbackQuery) -> None:
         ]
         found = random.choice(contents)
         await callback.message.answer(
-            f"🎁 Ты открыл сундук №{chest_number}.\\nВнутри: <b>{found}</b>\\nБаланс BC не изменён.",
+            f"🎁 Ты открыл сундук №{chest_number}.\nВнутри: <b>{found}</b>\nБаланс BC не изменён.",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [InlineKeyboardButton(text="🎁 Выбрать другой сундук", callback_data="game_chest")],
                 [InlineKeyboardButton(text="⬅️ К играм", callback_data="games")],
@@ -1189,7 +1189,7 @@ async def callback_router(callback: CallbackQuery) -> None:
             [InlineKeyboardButton(text="⬅️ К играм", callback_data="games")],
         ])
         await callback.message.answer(
-            "🏇 <b>СКАЧКИ</b>\\nВыбери лошадь и запусти заезд. Деморежим: баланс BC не меняется.",
+            "🏇 <b>СКАЧКИ</b>\nВыбери лошадь и запусти заезд. Деморежим: баланс BC не меняется.",
             reply_markup=keyboard,
         )
         await callback.answer()
@@ -1221,7 +1221,7 @@ async def callback_router(callback: CallbackQuery) -> None:
         result = "🏆 Твоя лошадь победила!" if winner == selection["horse"] else f"🏁 Победитель: {winner}."
         race_picks.pop(callback.from_user.id, None)
         await callback.message.answer(
-            f"🏇 <b>РЕЗУЛЬТАТ ЗАЕЗДА</b>\\n{order}\\n{result}\\nБаланс BC не изменён.",
+            f"🏇 <b>РЕЗУЛЬТАТ ЗАЕЗДА</b>\n{order}\n{result}\nБаланс BC не изменён.",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [InlineKeyboardButton(text="🔄 Новый заезд", callback_data="game_race")],
                 [InlineKeyboardButton(text="⬅️ К играм", callback_data="games")],
