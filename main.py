@@ -496,9 +496,9 @@ async def successful_payment_handler(message: Message) -> None:
                         message.from_user.id, package["bc"], f"Покупка BC за {payment.total_amount} Stars",
                     )
         if inserted:
+            confirmation_note = "Специальное пополнение для автора идеи." if code == "friend_15k" else "Пополнение сохранено в истории операций."
             await message.answer(
-                f"✅ Оплата подтверждена! На баланс зачислено <b>{package['bc']:,} BC</b>.\n"
-                ("Специальное пополнение для автора идеи." if code == "friend_15k" else "Пополнение сохранено в истории операций.").replace(",", " ")
+                f"✅ Оплата подтверждена! На баланс зачислено <b>{package['bc']:,} BC</b>.\n{confirmation_note}".replace(",", " ")
             )
         else:
             await message.answer("Этот платёж уже был учтён.")
