@@ -51,8 +51,6 @@ if not ADMIN_IDS:
 pool: asyncpg.Pool | None = None
 reply_targets: dict[int, int] = {}
 credit_targets: dict[int, int] = {}
-gift_targets: dict[int, int] = {}
-gift_catalogs: dict[int, list] = {}
 roulette_choices: dict[int, str] = {}
 roulette_spinning: set[int] = set()
 
@@ -675,7 +673,6 @@ async def admin_handler(message: Message) -> None:
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="👥 Список пользователей", callback_data="admin_users")],
         [InlineKeyboardButton(text="💷 Начислить чеки", callback_data="admin_credit_users")],
-        [InlineKeyboardButton(text="🎁 Вывести подарок", callback_data="admin_gift_users")],
         [InlineKeyboardButton(text="🔄 Обновить статистику", callback_data="admin_stats")],
     ])
     await message.answer(
@@ -1115,98 +1112,6 @@ async def callback_router(callback: CallbackQuery) -> None:
             reply_markup=keyboard,
         )
         await callback.answer()
-    elif data == "admin_gift_users":
-        if callback.from_user.id not in ADMIN_IDS:
-            await callback.answer("Недостаточно прав.", show_alert=True)
-            return
-        assert pool is not None
-        async with pool.acquire() as conn:
-            users = await conn.fetch("SELECT telegram_id, display_name FROM users ORDER BY created_at DESC LIMIT 20")
-        buttons = [[InlineKeyboardButton(
-            text=f"{row['display_name'][:24]} · {row['telegram_id']}",
-            callback_data=f"gift_user:{row['telegram_id']}"
-        )] for row in users]
-        if not buttons:
-            await callback.message.answer("Пока нет зарегистрированных пользователей.")
-        else:
-            await callback.message.answer("🎁 <b>Вывод подарка</b>\\nВыбери получателя:", reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons))
-        await callback.answer()
-    elif data.startswith("gift_user:"):
-        if callback.from_user.id not in ADMIN_IDS:
-            await callback.answer("Недостаточно прав.", show_alert=True)
-            return
-        try:
-            target = int(data.split(":", 1)[1])
-        except ValueError:
-            await callback.answer("Некорректный пользователь.", show_alert=True)
-            return
-        assert pool is not None
-        async with pool.acquire() as conn:
-            user = await conn.fetchrow("SELECT telegram_id, display_name FROM users WHERE telegram_id=$1", target)
-        if user is None:
-            await callback.answer("Пользователь не найден.", show_alert=True)
-            return
-        try:
-            available = await callback.bot.get_available_gifts()
-            gifts = list(available.gifts)
-        except Exception:
-            log.exception("Could not load Telegram gifts")
-            await callback.answer("Не удалось получить список подарков Telegram.", show_alert=True)
-            return
-        if not gifts:
-            await callback.answer("Сейчас Telegram не предлагает доступных подарков.", show_alert=True)
-            return
-        gift_targets[callback.from_user.id] = target
-        gift_catalogs[callback.from_user.id] = gifts
-        rows = []
-        for index, gift in enumerate(gifts[:30]):
-            stars = getattr(gift, "star_count", 0)
-            remaining = getattr(gift, "remaining_count", None)
-            total = getattr(gift, "total_count", None)
-            stock = f" · осталось {remaining}/{total}" if remaining is not None and total is not None else ""
-            rows.append([InlineKeyboardButton(
-                text=f"🎁 Подарок · {stars} ⭐{stock}"[:64],
-                callback_data=f"gift_pick:{index}"
-            )])
-        await callback.message.answer(
-            f"Получатель: <b>{escape(user['display_name'])}</b> (<code>{target}</code>)\\n"
-            "Выбери подарок. Stars будут списаны с баланса самого бота.",
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
-        )
-        await callback.answer()
-    elif data.startswith("gift_pick:"):
-        if callback.from_user.id not in ADMIN_IDS:
-            await callback.answer("Недостаточно прав.", show_alert=True)
-            return
-        gifts = gift_catalogs.get(callback.from_user.id)
-        target = gift_targets.get(callback.from_user.id)
-        try:
-            index = int(data.split(":", 1)[1])
-            gift = gifts[index] if gifts is not None else None
-        except (ValueError, IndexError):
-            gift = None
-        if target is None or gift is None:
-            await callback.answer("Сначала выбери получателя и подарок заново.", show_alert=True)
-            return
-        gift_id = getattr(gift, "id", None)
-        if not gift_id:
-            await callback.answer("Telegram вернул некорректный подарок.", show_alert=True)
-            return
-        stars = getattr(gift, "star_count", 0)
-        try:
-            await callback.bot.send_gift(user_id=target, gift_id=gift_id)
-        except Exception:
-            log.exception("Could not send Telegram gift to %s", target)
-            await callback.message.answer("❌ Telegram не принял отправку. Проверь баланс Stars бота и доступность подарка.")
-            await callback.answer("Подарок не отправлен.", show_alert=True)
-            return
-        gift_targets.pop(callback.from_user.id, None)
-        gift_catalogs.pop(callback.from_user.id, None)
-        await callback.message.answer(
-            f"✅ Подарок отправлен пользователю <code>{target}</code>.\\n"
-            f"Стоимость по каталогу: <b>{stars} ⭐</b>. Списан баланс Stars бота."
-        )
-        await callback.answer("Подарок отправлен")
     elif data in {"admin_users", "admin_credit_users"}:
         if callback.from_user.id not in ADMIN_IDS:
             await callback.answer("Недостаточно прав.", show_alert=True)
@@ -1370,7 +1275,7 @@ def main() -> None:
     dp.message.register(terms_handler, Command("terms"))
     dp.callback_query.register(support_callback, F.data == "support")
     dp.callback_query.register(admin_reply_callback, F.data.startswith("reply:"))
-    dp.callback_query.register(callback_router, F.data.in_({"open_admin", "balance", "profile", "games", "game_doors", "clans_help", "bonus_claim", "check_subscription", "game_quiz", "game_rps", "home", "roulette", "roulette_spin", "admin_users", "admin_credit_users", "admin_gift_users", "admin_stats", "star_shop", "star_terms_accept", "terms", "mines_start", "bc_shop"}) | F.data.startswith("quiz_answer:") | F.data.startswith("roulette_pick:") | F.data.startswith("mine:") | F.data.startswith("door:") | F.data.startswith("star_buy:") | F.data.startswith("bc_buy:") | F.data.startswith("rps_") | F.data.startswith("pick_user:") | F.data.startswith("credit_amount:") | F.data.startswith("gift_user:") | F.data.startswith("gift_pick:"))
+    dp.callback_query.register(callback_router, F.data.in_({"open_admin", "balance", "profile", "games", "game_doors", "clans_help", "bonus_claim", "check_subscription", "game_quiz", "game_rps", "home", "roulette", "roulette_spin", "admin_users", "admin_credit_users", "admin_stats", "star_shop", "star_terms_accept", "terms", "mines_start", "bc_shop"}) | F.data.startswith("quiz_answer:") | F.data.startswith("roulette_pick:") | F.data.startswith("mine:") | F.data.startswith("door:") | F.data.startswith("star_buy:") | F.data.startswith("bc_buy:") | F.data.startswith("rps_") | F.data.startswith("pick_user:") | F.data.startswith("credit_amount:"))
     dp.message.register(successful_payment_handler, F.successful_payment)
     dp.pre_checkout_query.register(pre_checkout_handler)
     dp.message.register(text_router, F.text)
