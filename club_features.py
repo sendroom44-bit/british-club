@@ -268,10 +268,7 @@ async def start_door_game(callback: CallbackQuery, pool) -> None:
         InlineKeyboardButton(text="🚪 Дверь 2", callback_data=f"door:{game_id}:1"),
         InlineKeyboardButton(text="🚪 Дверь 3", callback_data=f"door:{game_id}:2"),
     ]])
-    async with pool.acquire() as conn:
-        premium = await conn.fetchval("SELECT premium_until > NOW() FROM users WHERE telegram_id=$1", callback.from_user.id)
-    displayed_reward = (140 if premium else 70) + await channel_bonus(callback.bot, callback.from_user.id)
-    await callback.message.answer("🗝 <b>ТРИ ДВЕРИ</b>\nЗа одной дверью спрятан приз. Выбери одну.\nПобеда: +"+str(displayed_reward)+" BC. Проигрыш: −"+("50" if premium else "100")+" BC.", reply_markup=keyboard)
+    await callback.message.answer("🗝 <b>ТРИ ДВЕРИ</b>\nЗа одной дверью спрятан приз. Выбери одну.\nПобеда: +70 BC. Проигрыш: −100 BC.", reply_markup=keyboard)
     await callback.answer("Выбирай дверь!")
 
 
@@ -295,9 +292,8 @@ async def pick_door(callback: CallbackQuery, pool) -> None:
                 return
             won = choice == game["safe_door"]
             await conn.execute("UPDATE door_games SET status=$1 WHERE game_id=$2", "won" if won else "lost", game_id)
-            premium = await conn.fetchval("SELECT premium_until > NOW() FROM users WHERE telegram_id=$1", callback.from_user.id)
             if won:
-                reward = (140 if premium else 70) + await channel_bonus(callback.bot, callback.from_user.id)
+                reward = 70
                 await conn.execute("UPDATE users SET balance=balance+$1 WHERE telegram_id=$2", reward, callback.from_user.id)
                 await conn.execute("INSERT INTO wallet_transactions(user_id,amount,reason) VALUES($1,$2,'Победа в игре Три двери')", callback.from_user.id, reward)
                 penalty = 0
@@ -305,7 +301,7 @@ async def pick_door(callback: CallbackQuery, pool) -> None:
                 current_balance = await conn.fetchval(
                     "SELECT balance FROM users WHERE telegram_id=$1 FOR UPDATE", callback.from_user.id
                 )
-                penalty = min(50 if premium else 100, current_balance)
+                penalty = 100
                 if penalty:
                     await conn.execute("UPDATE users SET balance=balance-$1 WHERE telegram_id=$2", penalty, callback.from_user.id)
                     await conn.execute(
