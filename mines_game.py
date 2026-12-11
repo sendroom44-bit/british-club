@@ -2,7 +2,6 @@ import random
 import secrets
 import asyncpg
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup
-from subscription_bonus import channel_bonus
 
 
 def board_keyboard(game_id: str) -> InlineKeyboardMarkup:
@@ -31,15 +30,13 @@ async def start_mines(callback: CallbackQuery, pool: asyncpg.Pool) -> None:
         if balance is None:
             await callback.answer('Сначала отправь /start.', show_alert=True)
             return
-        premium = await conn.fetchval("SELECT premium_until > NOW() FROM users WHERE telegram_id=$1", callback.from_user.id)
         await conn.execute(
             'INSERT INTO mines_games (game_id, user_id, chat_id, mines) VALUES ($1,$2,$3,$4)',
             game_id, callback.from_user.id, callback.message.chat.id, mines
         )
-    displayed_reward = (140 if premium else 70) + await channel_bonus(callback.bot, callback.from_user.id)
     msg = await callback.message.answer(
         '💣 <b>МИНЫ</b>\nПоле 5×5, внутри спрятано 5 мин.\n'
-        f'Нажми на одну клетку. Безопасная клетка: <b>+{displayed_reward} BC</b>. Мина: <b>−{50 if premium else 100} BC</b>.\n\n'
+        'Нажми на одну клетку. Безопасная клетка: <b>+70 BC</b>. Мина: <b>−100 BC</b>.\n\n'
         f'💷 Твой баланс: <b>{balance:,} BC</b>\n'
         'Игра бесплатная: за начало раунда BC не списываются.',
         reply_markup=board_keyboard(game_id)
@@ -86,8 +83,7 @@ async def pick_mine(callback: CallbackQuery, pool: asyncpg.Pool) -> None:
                 'SELECT balance FROM users WHERE telegram_id=$1 FOR UPDATE',
                 callback.from_user.id
             )
-            premium = await conn.fetchval("SELECT premium_until > NOW() FROM users WHERE telegram_id=$1", callback.from_user.id)
-            delta = -min(50 if premium else 100, current_balance) if lost else (140 if premium else 70) + await channel_bonus(callback.bot, callback.from_user.id)
+            delta = -100 if lost else 70
             await conn.execute(
                 'UPDATE mines_games SET status=$1 WHERE game_id=$2',
                 'lost' if lost else 'won', game_id
