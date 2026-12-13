@@ -316,6 +316,33 @@ async def profile_handler(message: Message) -> None:
     )
 
 
+def telegram_gift_label(gift) -> str:
+    """Return a readable label for a Telegram gift using its sticker emoji."""
+    sticker = getattr(gift, "sticker", None)
+    emoji = getattr(sticker, "emoji", None) if sticker else None
+    names = {
+        "❤️": "Сердечко",
+        "💝": "Подарок с сердцем",
+        "🌹": "Роза",
+        "🎂": "Торт",
+        "🎁": "Подарок",
+        "🍾": "Шампанское",
+        "💐": "Букет цветов",
+        "🏆": "Кубок",
+        "💎": "Бриллиант",
+        "🧸": "Мишка",
+        "🐻": "Медвежонок",
+        "⭐": "Звезда",
+        "🎉": "Праздничный подарок",
+        "🎈": "Воздушный шар",
+        "☃️": "Снеговик",
+        "🔥": "Огонь",
+    }
+    if emoji:
+        return f"{emoji} {names.get(emoji, 'Подарок')}"
+    return "🎁 Подарок"
+
+
 def star_terms_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="✅ Принимаю условия", callback_data="star_terms_accept")],
@@ -1335,8 +1362,9 @@ async def callback_router(callback: CallbackQuery) -> None:
             remaining = getattr(gift, "remaining_count", None)
             total = getattr(gift, "total_count", None)
             stock = f" · осталось {remaining}/{total}" if remaining is not None and total is not None else ""
+            gift_name = telegram_gift_label(gift)
             rows.append([InlineKeyboardButton(
-                text=f"🎁 Подарок · {stars} ⭐{stock}"[:64],
+                text=f"{gift_name} · {stars} ⭐{stock}"[:64],
                 callback_data=f"gift_pick:{index}"
             )])
         await callback.message.answer(
@@ -1373,8 +1401,10 @@ async def callback_router(callback: CallbackQuery) -> None:
             return
         gift_targets.pop(callback.from_user.id, None)
         gift_catalogs.pop(callback.from_user.id, None)
+        gift_name = telegram_gift_label(gift)
         await callback.message.answer(
-            f"✅ Подарок отправлен пользователю <code>{target}</code>.\n"
+            f"✅ Подарок отправлен: <b>{escape(gift_name)}</b>.\n"
+            f"Получатель: <code>{target}</code>.\n"
             f"Стоимость по каталогу: <b>{stars} ⭐</b>. Списан баланс Stars бота."
         )
         await callback.answer("Подарок отправлен")
