@@ -1323,7 +1323,8 @@ async def callback_router(callback: CallbackQuery) -> None:
         keyboard = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="👥 Список пользователей", callback_data="admin_users")],
             [InlineKeyboardButton(text="💷 Начислить чеки", callback_data="admin_credit_users")],
-        [InlineKeyboardButton(text="🎁 Вывести подарок", callback_data="admin_gift_users")],
+            [InlineKeyboardButton(text="📜 История транзакций", callback_data="admin_transactions:0")],
+            [InlineKeyboardButton(text="🎁 Вывести подарок", callback_data="admin_gift_users")],
             [InlineKeyboardButton(text="🔄 Обновить статистику", callback_data="admin_stats")],
         ])
         await callback.message.answer(
@@ -1428,6 +1429,64 @@ async def callback_router(callback: CallbackQuery) -> None:
             f"Стоимость по каталогу: <b>{stars} ⭐</b>. Списан баланс Stars бота."
         )
         await callback.answer("Подарок отправлен")
+    elif data.startswith("admin_transactions:"):
+        if callback.from_user.id not in ADMIN_IDS:
+            await callback.answer("Недостаточно прав.", show_alert=True)
+            return
+        try:
+            offset = max(0, int(data.split(":", 1)[1]))
+        except ValueError:
+            await callback.answer("Некорректная страница.", show_alert=True)
+            return
+        assert pool is not None
+        page_size = 15
+        async with pool.acquire() as conn:
+            total = await conn.fetchval("SELECT COUNT(*) FROM wallet_transactions")
+            rows = await conn.fetch(
+                """
+                SELECT wt.id, wt.user_id, u.display_name, wt.amount, wt.reason, wt.created_at
+                FROM wallet_transactions wt
+                LEFT JOIN users u ON u.telegram_id = wt.user_id
+                ORDER BY wt.created_at DESC, wt.id DESC
+                LIMIT $1 OFFSET $2
+                """,
+                page_size, offset,
+            )
+        if not rows:
+            await callback.message.answer("📜 История транзакций пока пуста.")
+            await callback.answer()
+            return
+        lines = []
+        for row in rows:
+            created = row["created_at"].strftime("%d.%m.%Y %H:%M")
+            name = (row["display_name"] or "Удалённый пользователь").replace("\\n", " ")[:22]
+            sign = "+" if row["amount"] > 0 else ""
+            reason = (row["reason"] or "").replace("\\n", " ")[:55]
+            lines.append(
+                f"#{row['id']} | {created} | {name} ({row['user_id']}) | "
+                f"{sign}{row['amount']} BC | {reason}"
+            )
+        text_block = "\\n".join(lines)
+        message_text = (
+            f"📜 <b>История транзакций — все пользователи</b>\\n"
+            f"Операций в базе: <b>{total}</b> · Показано: {offset + 1}–{offset + len(rows)}\\n"
+            f"<pre>{escape(text_block)}</pre>\\n"
+            "<i>Скопируй весь блок одним нажатием на него.</i>"
+        )
+        nav = []
+        if offset > 0:
+            nav.append(InlineKeyboardButton(
+                text="⬅️ Назад",
+                callback_data=f"admin_transactions:{max(0, offset - page_size)}"
+            ))
+        if offset + page_size < total:
+            nav.append(InlineKeyboardButton(
+                text="Далее ➡️",
+                callback_data=f"admin_transactions:{offset + page_size}"
+            ))
+        keyboard = InlineKeyboardMarkup(inline_keyboard=[nav]) if nav else None
+        await callback.message.answer(message_text, reply_markup=keyboard)
+        await callback.answer()
     elif data in {"admin_users", "admin_credit_users"}:
         if callback.from_user.id not in ADMIN_IDS:
             await callback.answer("Недостаточно прав.", show_alert=True)
