@@ -971,6 +971,26 @@ async def answer_quiz(callback: CallbackQuery) -> None:
     await callback.message.answer(f"{result}\n💷 Баланс: <b>{balance:,} BC</b>".replace(",", " "))
     await callback.answer("Правильно!" if correct else "Неверно.")
 
+async def pick_user_callback(callback: CallbackQuery) -> None:
+    if callback.from_user.id not in ADMIN_IDS:
+        await callback.answer("Недостаточно прав.", show_alert=True)
+        return
+    data = callback.data or ""
+    try:
+        target = int(data.split(":", 1)[1])
+    except (IndexError, ValueError):
+        await callback.answer("Не удалось определить пользователя.", show_alert=True)
+        return
+    credit_targets[callback.from_user.id] = target
+    amounts = [100, 500, 1000, 5000, 10000]
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text=f"+{amount:,} BC".replace(",", " "), callback_data=f"credit_amount:{amount}")]
+        for amount in amounts
+    ])
+    await callback.message.answer("Выбран пользователь. Теперь выбери сумму начисления:", reply_markup=keyboard)
+    await callback.answer("Пользователь выбран")
+
+
 async def callback_router(callback: CallbackQuery) -> None:
     data = callback.data or ""
     if data == "terms":
@@ -1571,6 +1591,7 @@ def main() -> None:
     dp.message.register(terms_handler, Command("terms"))
     dp.callback_query.register(support_callback, F.data == "support")
     dp.callback_query.register(admin_reply_callback, F.data.startswith("reply:"))
+    dp.callback_query.register(pick_user_callback, F.data.startswith("pick_user:"))
     dp.callback_query.register(callback_router, F.data.in_({"open_admin", "balance", "profile", "games", "game_doors", "clans_help", "bonus_claim", "check_subscription", "game_quiz", "game_rps", "home", "roulette", "roulette_spin", "admin_users", "admin_credit_users", "admin_gift_users", "admin_stats", "star_shop", "star_terms_accept", "terms", "mines_start", "bc_shop", "game_slots", "game_chest", "game_race"}) | F.data.startswith("slot_spin") | F.data.startswith("chest_open:") | F.data.startswith("race_pick:") | F.data.startswith("race_start:") | F.data.startswith("quiz_answer:") | F.data.startswith("roulette_pick:") | F.data.startswith("mine:") | F.data.startswith("door:") | F.data.startswith("star_buy:") | F.data.startswith("bc_buy:") | F.data.startswith("rps_") | F.data.startswith("pick_user:") | F.data.startswith("credit_amount:") | F.data.startswith("gift_user:") | F.data.startswith("gift_pick:"))
     dp.message.register(successful_payment_handler, F.successful_payment)
     dp.pre_checkout_query.register(pre_checkout_handler)
