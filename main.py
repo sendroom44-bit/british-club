@@ -1459,18 +1459,18 @@ async def callback_router(callback: CallbackQuery) -> None:
         lines = []
         for row in rows:
             created = row["created_at"].strftime("%d.%m.%Y %H:%M")
-            name = (row["display_name"] or "Удалённый пользователь").replace("\\n", " ")[:22]
+            name = (row["display_name"] or "Удалённый пользователь").replace("\n", " ")[:22]
             sign = "+" if row["amount"] > 0 else ""
-            reason = (row["reason"] or "").replace("\\n", " ")[:55]
+            reason = (row["reason"] or "").replace("\n", " ")[:55]
             lines.append(
                 f"#{row['id']} | {created} | {name} ({row['user_id']}) | "
                 f"{sign}{row['amount']} BC | {reason}"
             )
-        text_block = "\\n".join(lines)
+        text_block = "\n".join(lines)
         message_text = (
-            f"📜 <b>История транзакций — все пользователи</b>\\n"
-            f"Операций в базе: <b>{total}</b> · Показано: {offset + 1}–{offset + len(rows)}\\n"
-            f"<pre>{escape(text_block)}</pre>\\n"
+            f"📜 <b>История транзакций — все пользователи</b>\n"
+            f"Операций в базе: <b>{total}</b> · Показано: {offset + 1}–{offset + len(rows)}\n"
+            f"<pre>{escape(text_block)}</pre>\n"
             "<i>Скопируй весь блок одним нажатием на него.</i>"
         )
         nav = []
