@@ -1100,7 +1100,6 @@ async def callback_router(callback: CallbackQuery) -> None:
         await callback.message.answer("Выбери ход:", reply_markup=keyboard)
         await callback.answer()
     elif data.startswith("rps_"):
-        import random
         choices = {"rps_rock": "Камень", "rps_paper": "Бумага", "rps_scissors": "Ножницы"}
         bot_choice = random.choice(list(choices))
         user_choice = data
@@ -1586,13 +1585,32 @@ async def telegram_webhook(request: web.Request) -> web.Response:
         raise web.HTTPUnauthorized()
     bot: Bot = request.app["bot"]
     dp: Dispatcher = request.app["dispatcher"]
+    payload = {}
     try:
         payload = await request.json()
         update = Update.model_validate(payload, context={"bot": bot})
         await dp.feed_update(bot, update)
     except Exception:
         log.exception("Failed to process Telegram webhook update")
-        return web.Response(status=500, text="update failed")
+        # Acknowledge failed updates to Telegram so the same broken update
+        # is not retried indefinitely. Tell the user that the action failed.
+        try:
+            callback_query = payload.get("callback_query") if isinstance(payload, dict) else None
+            if callback_query and callback_query.get("id"):
+                await bot.answer_callback_query(
+                    callback_query_id=callback_query["id"],
+                    text="Не удалось выполнить действие. Попробуй ещё раз.",
+                    show_alert=True,
+                )
+            else:
+                message = payload.get("message") or payload.get("edited_message") if isinstance(payload, dict) else None
+                chat = message.get("chat") if isinstance(message, dict) else None
+                chat_id = chat.get("id") if isinstance(chat, dict) else None
+                if chat_id:
+                    await bot.send_message(chat_id, "Не удалось обработать команду. Попробуй ещё раз.")
+        except Exception:
+            log.exception("Failed to notify user about webhook processing error")
+        return web.Response(text="ok")
     return web.Response(text="ok")
 
 
