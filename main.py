@@ -282,6 +282,11 @@ async def start_handler(message: Message) -> None:
     )
 
 
+async def keepalive_handler(message: Message) -> None:
+    """Accept a quiet keepalive ping without touching user data or game state."""
+    return
+
+
 async def balance_handler(message: Message) -> None:
     if message.from_user is None:
         return
@@ -1659,6 +1664,7 @@ def main() -> None:
     bot = Bot(BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     dp = Dispatcher()
     dp.message.register(start_handler, CommandStart())
+    dp.message.register(keepalive_handler, Command("keepalive"))
     dp.message.register(balance_handler, Command("balance"))
     dp.message.register(profile_handler, Command("profile"))
     dp.message.register(admin_handler, Command("admin"))
