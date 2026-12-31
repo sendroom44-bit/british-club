@@ -1705,7 +1705,7 @@ async def send_transfer_callback(callback: CallbackQuery) -> None:
             await callback.answer("Сначала отправь /start.", show_alert=True)
             return
         transfer_states[sender_id] = {"stage": "recipient"}
-        await callback.message.answer("💸 <b>Перевод BC</b>\\nВведи клубный ID, @username или никнейм получателя.")
+        await callback.message.answer("💸 <b>Перевод BC</b>\nВведи клубный ID, @username или никнейм получателя.")
         await callback.answer()
         return
 
