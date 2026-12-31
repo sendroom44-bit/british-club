@@ -228,6 +228,9 @@ def main_menu(user_id: int | None = None) -> InlineKeyboardMarkup:
             InlineKeyboardButton(text="🎁 Ежедневный бонус", callback_data="bonus_claim"),
         ],
         [
+            InlineKeyboardButton(text="💸 Перевести BC", callback_data="send_begin"),
+        ],
+        [
             InlineKeyboardButton(text="📢 Подписка: +100 к бонусам", url=CHANNEL_URL),
             InlineKeyboardButton(text="🔄 Проверить", callback_data="check_subscription"),
         ],
@@ -1695,6 +1698,16 @@ async def send_transfer_callback(callback: CallbackQuery) -> None:
         return
     sender_id = callback.from_user.id
     data = callback.data
+
+    if data == "send_begin":
+        assert pool is not None
+        if await get_user(sender_id) is None:
+            await callback.answer("Сначала отправь /start.", show_alert=True)
+            return
+        transfer_states[sender_id] = {"stage": "recipient"}
+        await callback.message.answer("💸 <b>Перевод BC</b>\\nВведи клубный ID, @username или никнейм получателя.")
+        await callback.answer()
+        return
 
     if data.startswith("send_user:"):
         try:
