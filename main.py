@@ -229,6 +229,7 @@ def main_menu(user_id: int | None = None) -> InlineKeyboardMarkup:
         ],
         [
             InlineKeyboardButton(text="💸 Перевести BC", callback_data="send_begin"),
+            InlineKeyboardButton(text="✉️ Послание", callback_data="note_begin"),
         ],
         [
             InlineKeyboardButton(text="📢 Подписка: +100 к бонусам", url=CHANNEL_URL),
@@ -615,14 +616,16 @@ async def text_router(message: Message) -> None:
     sender_id = message.from_user.id
     command_parts = message.text.strip().split(maxsplit=1)
 
-    # Private BC transfer wizard: /send -> choose player -> amount -> identity mode.
-    if message.chat.type == "private" and message.text.strip().lower().split("@")[0] in {"/send", "💸 перевести"}:
+    # Private BC transfer and message wizards.
+    if message.chat.type == "private" and message.text.strip().lower().split("@")[0] in {"/send", "💸 перевести", "/note", "✉️ послание"}:
         assert pool is not None
         if await get_user(sender_id) is None:
             await message.answer("Сначала отправь /start.")
             return
-        transfer_states[sender_id] = {"stage": "recipient"}
-        await message.answer("💸 <b>Перевод BC</b>\nВведи клубный ID, @username или никнейм получателя.")
+        is_note = message.text.strip().lower().split("@")[0] in {"/note", "✉️ послание"}
+        transfer_states[sender_id] = {"stage": "recipient", "kind": "note" if is_note else "transfer"}
+        title = "✉️ <b>Новое послание</b>" if is_note else "💸 <b>Перевод BC</b>"
+        await message.answer(f"{title}\nВведи клубный ID, @username или никнейм получателя.")
         return
 
     state = transfer_states.get(sender_id)
@@ -661,6 +664,23 @@ async def text_router(message: Message) -> None:
                 label += f" · ID {row['club_id']}"
                 buttons.append([InlineKeyboardButton(text=label[:60], callback_data=f"send_user:{row['telegram_id']}")])
             await message.answer("Выбери получателя:", reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons))
+            return
+
+        if state.get("stage") == "message_text":
+            body = message.text.strip()
+            if not body or len(body) > 1000:
+                await message.answer("Послание должно содержать от 1 до 1000 символов.")
+                return
+            state["body"] = body
+            state["stage"] = "note_mode"
+            await message.answer(
+                "Как показать отправителя?",
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                    [InlineKeyboardButton(text="👤 От моего имени", callback_data="note_mode:named")],
+                    [InlineKeyboardButton(text="🕶 Анонимно", callback_data="note_mode:anonymous")],
+                    [InlineKeyboardButton(text="Отмена", callback_data="note_mode:cancel")],
+                ]),
+            )
             return
 
         if state.get("stage") == "amount":
@@ -1699,13 +1719,15 @@ async def send_transfer_callback(callback: CallbackQuery) -> None:
     sender_id = callback.from_user.id
     data = callback.data
 
-    if data == "send_begin":
+    if data in {"send_begin", "note_begin"}:
+        is_note = data == "note_begin"
         assert pool is not None
         if await get_user(sender_id) is None:
             await callback.answer("Сначала отправь /start.", show_alert=True)
             return
-        transfer_states[sender_id] = {"stage": "recipient"}
-        await callback.message.answer("💸 <b>Перевод BC</b>\nВведи клубный ID, @username или никнейм получателя.")
+        transfer_states[sender_id] = {"stage": "recipient", "kind": "note" if is_note else "transfer"}
+        title = "✉️ <b>Новое послание</b>" if is_note else "💸 <b>Перевод BC</b>"
+        await callback.message.answer(f"{title}\nВведи клубный ID, @username или никнейм получателя.")
         await callback.answer()
         return
 
@@ -1723,9 +1745,51 @@ async def send_transfer_callback(callback: CallbackQuery) -> None:
             await callback.answer("Начни перевод заново: /send", show_alert=True)
             return
         state["target_id"] = target_id
-        state["stage"] = "amount"
-        await callback.message.answer("Введи сумму BC, которую хочешь перевести:")
+        if state.get("kind") == "note":
+            state["stage"] = "message_text"
+            await callback.message.answer("Напиши послание получателю (до 1000 символов):")
+        else:
+            state["stage"] = "amount"
+            await callback.message.answer("Введи сумму BC, которую хочешь перевести:")
         await callback.answer("Получатель выбран")
+        return
+
+    if data.startswith("note_mode:"):
+        mode = data.split(":", 1)[1]
+        state = transfer_states.get(sender_id)
+        if mode == "cancel":
+            transfer_states.pop(sender_id, None)
+            await callback.message.edit_text("Послание отменено.")
+            await callback.answer()
+            return
+        if mode not in {"named", "anonymous"} or not state or state.get("stage") != "note_mode":
+            await callback.answer("Начни отправку заново: /note", show_alert=True)
+            return
+        target_id = int(state["target_id"])
+        body = str(state.get("body", "")).strip()
+        sender = await get_user(sender_id)
+        if not body or len(body) > 1000 or sender is None or await get_user(target_id) is None:
+            transfer_states.pop(sender_id, None)
+            await callback.message.edit_text("Послание не отправлено: проверь данные и начни заново.")
+            await callback.answer()
+            return
+        note = "✉️ <b>Тебе пришло послание в BRITISH CLUB</b>\n\n"
+        if mode == "named":
+            note += f"От: <b>{escape(sender['display_name'])}</b>\n\n"
+        else:
+            note += "Отправитель скрыл своё имя.\n\n"
+        note += escape(body)
+        try:
+            await callback.bot.send_message(target_id, note)
+        except Exception:
+            log.exception("Could not deliver private message to %s", target_id)
+            await callback.message.edit_text("Не удалось доставить послание. Возможно, получатель ещё не запускал бота.")
+            transfer_states.pop(sender_id, None)
+            await callback.answer()
+            return
+        transfer_states.pop(sender_id, None)
+        await callback.message.edit_text("✅ Послание доставлено пользователю.")
+        await callback.answer("Послание отправлено")
         return
 
     if data.startswith("send_mode:"):
@@ -1849,7 +1913,7 @@ def main() -> None:
     dp.callback_query.register(support_callback, F.data == "support")
     dp.callback_query.register(admin_reply_callback, F.data.startswith("reply:"))
     dp.callback_query.register(pick_user_callback, F.data.startswith("pick_user:"))
-    dp.callback_query.register(send_transfer_callback, (F.data == "send_begin") | F.data.startswith("send_user:") | F.data.startswith("send_mode:"))
+    dp.callback_query.register(send_transfer_callback, F.data.in_({"send_begin", "note_begin"}) | F.data.startswith("send_user:") | F.data.startswith("send_mode:") | F.data.startswith("note_mode:"))
     dp.callback_query.register(callback_router, F.data.in_({"open_admin", "balance", "profile", "games", "game_doors", "clans_help", "bonus_claim", "check_subscription", "game_quiz", "game_rps", "home", "roulette", "roulette_spin", "admin_users", "admin_credit_users", "admin_gift_users", "admin_stats", "star_shop", "star_terms_accept", "terms", "mines_start", "bc_shop", "game_slots", "game_chest", "game_race"}) | F.data.startswith("slot_spin") | F.data.startswith("chest_open:") | F.data.startswith("race_pick:") | F.data.startswith("race_start:") | F.data.startswith("quiz_answer:") | F.data.startswith("roulette_pick:") | F.data.startswith("mine:") | F.data.startswith("door:") | F.data.startswith("star_buy:") | F.data.startswith("bc_buy:") | F.data.startswith("rps_") | F.data.startswith("pick_user:") | F.data.startswith("credit_amount:") | F.data.startswith("gift_user:") | F.data.startswith("gift_pick:"))
     dp.message.register(successful_payment_handler, F.successful_payment)
     dp.pre_checkout_query.register(pre_checkout_handler)
