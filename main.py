@@ -56,6 +56,7 @@ gift_catalogs: dict[int, list] = {}
 roulette_choices: dict[int, str] = {}
 roulette_spinning: set[int] = set()
 race_picks: dict[int, dict[str, str]] = {}
+transfer_states: dict[int, dict] = {}
 
 # Digital, non-gambling perks. Telegram Stars are never converted into BC.
 STAR_PRODUCTS = {
@@ -610,6 +611,74 @@ async def text_router(message: Message) -> None:
         return
     sender_id = message.from_user.id
     command_parts = message.text.strip().split(maxsplit=1)
+
+    # Private BC transfer wizard: /send -> choose player -> amount -> identity mode.
+    if message.chat.type == "private" and message.text.strip().lower().split("@")[0] in {"/send", "💸 перевести"}:
+        assert pool is not None
+        if await get_user(sender_id) is None:
+            await message.answer("Сначала отправь /start.")
+            return
+        transfer_states[sender_id] = {"stage": "recipient"}
+        await message.answer("💸 <b>Перевод BC</b>\nВведи клубный ID, @username или никнейм получателя.")
+        return
+
+    state = transfer_states.get(sender_id)
+    if message.chat.type == "private" and state:
+        if state.get("stage") == "recipient":
+            query = message.text.strip().lstrip("@")
+            if len(query) < 2:
+                await message.answer("Введи хотя бы 2 символа, клубный ID или @username.")
+                return
+            assert pool is not None
+            async with pool.acquire() as conn:
+                if query.isdigit():
+                    rows = await conn.fetch(
+                        "SELECT telegram_id, club_id, display_name, username, nickname FROM users WHERE club_id=$1 OR telegram_id=$1 LIMIT 10",
+                        int(query),
+                    )
+                else:
+                    pattern = "%" + query.replace("%", "").replace("_", "\\_") + "%"
+                    rows = await conn.fetch(
+                        """SELECT telegram_id, club_id, display_name, username, nickname
+                           FROM users
+                           WHERE nickname ILIKE $1 OR username ILIKE $1 OR display_name ILIKE $1
+                           ORDER BY (nickname ILIKE $2) DESC, display_name
+                           LIMIT 10""",
+                        pattern, query,
+                    )
+            rows = [row for row in rows if row["telegram_id"] != sender_id]
+            if not rows:
+                await message.answer("Никого не нашёл. Проверь ID или имя и попробуй ещё раз.")
+                return
+            buttons = []
+            for row in rows:
+                label = row["nickname"] or row["display_name"]
+                if row["username"]:
+                    label += " (@" + row["username"] + ")"
+                label += f" · ID {row['club_id']}"
+                buttons.append([InlineKeyboardButton(text=label[:60], callback_data=f"send_user:{row['telegram_id']}")])
+            await message.answer("Выбери получателя:", reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons))
+            return
+
+        if state.get("stage") == "amount":
+            if not message.text.strip().isdigit():
+                await message.answer("Введи сумму целым числом, например 500.")
+                return
+            amount = int(message.text.strip())
+            if not 1 <= amount <= 1_000_000_000:
+                await message.answer("Сумма должна быть от 1 до 1 000 000 000 BC.")
+                return
+            state["amount"] = amount
+            state["stage"] = "mode"
+            await message.answer(
+                f"Перевести <b>{amount:,} BC</b>. Как показать отправителя?".replace(",", " "),
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                    [InlineKeyboardButton(text="👤 От моего имени", callback_data="send_mode:named")],
+                    [InlineKeyboardButton(text="🕶 Анонимно", callback_data="send_mode:anonymous")],
+                    [InlineKeyboardButton(text="Отмена", callback_data="send_mode:cancel")],
+                ]),
+            )
+            return
 
     # Persistent, globally unique in-bot nickname.
     if command_parts and command_parts[0].lower() in {"/nick", "ник", "никнейм"}:
@@ -1587,6 +1656,7 @@ async def telegram_webhook(request: web.Request) -> web.Response:
     secret = WEBHOOK_SECRET
     supplied = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
     if not secret or not hmac.compare_digest(secret, supplied):
+        log.warning("Rejected Telegram webhook request: secret token mismatch")
         raise web.HTTPUnauthorized()
     bot: Bot = request.app["bot"]
     dp: Dispatcher = request.app["dispatcher"]
@@ -1619,6 +1689,96 @@ async def telegram_webhook(request: web.Request) -> web.Response:
     return web.Response(text="ok")
 
 
+async def send_transfer_callback(callback: CallbackQuery) -> None:
+    if not callback.from_user or not callback.data:
+        await callback.answer()
+        return
+    sender_id = callback.from_user.id
+    data = callback.data
+
+    if data.startswith("send_user:"):
+        try:
+            target_id = int(data.split(":", 1)[1])
+        except ValueError:
+            await callback.answer("Некорректный получатель.", show_alert=True)
+            return
+        if target_id == sender_id:
+            await callback.answer("Нельзя переводить самому себе.", show_alert=True)
+            return
+        state = transfer_states.get(sender_id)
+        if not state or state.get("stage") != "recipient":
+            await callback.answer("Начни перевод заново: /send", show_alert=True)
+            return
+        state["target_id"] = target_id
+        state["stage"] = "amount"
+        await callback.message.answer("Введи сумму BC, которую хочешь перевести:")
+        await callback.answer("Получатель выбран")
+        return
+
+    if data.startswith("send_mode:"):
+        mode = data.split(":", 1)[1]
+        state = transfer_states.get(sender_id)
+        if mode == "cancel":
+            transfer_states.pop(sender_id, None)
+            await callback.message.edit_text("Перевод отменён.")
+            await callback.answer()
+            return
+        if mode not in {"named", "anonymous"} or not state or state.get("stage") != "mode":
+            await callback.answer("Начни перевод заново: /send", show_alert=True)
+            return
+        amount = int(state["amount"])
+        target_id = int(state["target_id"])
+        assert pool is not None
+        async with pool.acquire() as conn:
+            async with conn.transaction():
+                locked = await conn.fetch(
+                    "SELECT telegram_id, balance, display_name FROM users WHERE telegram_id = ANY($1::BIGINT[]) ORDER BY telegram_id FOR UPDATE",
+                    [sender_id, target_id],
+                )
+                users = {row["telegram_id"]: row for row in locked}
+                sender = users.get(sender_id)
+                receiver = users.get(target_id)
+                if not sender or not receiver:
+                    transfer_states.pop(sender_id, None)
+                    await callback.message.edit_text("Перевод не выполнен: пользователь не найден.")
+                    await callback.answer()
+                    return
+                if sender["balance"] < amount:
+                    transfer_states.pop(sender_id, None)
+                    await callback.message.edit_text(f"Недостаточно BC. Баланс: {sender['balance']:,} BC.".replace(",", " "))
+                    await callback.answer()
+                    return
+                await conn.execute("UPDATE users SET balance=balance-$1 WHERE telegram_id=$2", amount, sender_id)
+                await conn.execute("UPDATE users SET balance=balance+$1 WHERE telegram_id=$2", amount, target_id)
+                sender_label = sender["display_name"] if mode == "named" else "Анонимный отправитель"
+                await conn.execute(
+                    "INSERT INTO wallet_transactions(user_id,amount,reason) VALUES($1,$2,$3)",
+                    sender_id, -amount, f"Перевод пользователю {target_id}" + (" (анонимный)" if mode == "anonymous" else ""),
+                )
+                await conn.execute(
+                    "INSERT INTO wallet_transactions(user_id,amount,reason) VALUES($1,$2,$3)",
+                    target_id, amount, f"Перевод от пользователя {sender_id}" + (" (анонимный)" if mode == "anonymous" else ""),
+                )
+                new_balance = sender["balance"] - amount
+                receiver_name = receiver["display_name"]
+        transfer_states.pop(sender_id, None)
+        await callback.message.edit_text(
+            f"✅ Перевод выполнен: <b>{amount:,} BC</b> пользователю <b>{escape(receiver_name)}</b>.\n"
+            f"Остаток: <b>{new_balance:,} BC</b>.".replace(",", " ")
+        )
+        try:
+            note = f"💳 Тебе перевели <b>{amount:,} BC</b> в BRITISH CLUB."
+            if mode == "named":
+                note += f"\nОтправитель: <b>{escape(sender_label)}</b>."
+            else:
+                note += "\nОтправитель скрыл своё имя."
+            await callback.bot.send_message(target_id, note)
+        except Exception:
+            log.info("Could not notify BC transfer recipient %s", target_id)
+        await callback.answer("Перевод выполнен")
+        return
+
+
 async def health_handler(request: web.Request) -> web.Response:
     return web.json_response({"status": "ok", "service": "BRITISH CLUB"})
 
@@ -1632,6 +1792,7 @@ async def on_startup(app: web.Application) -> None:
         BotCommand(command="commands", description="Все команды клуба"),
         BotCommand(command="balance", description="Мой баланс"),
         BotCommand(command="transfer", description="Перевести BC: /transfer сумма ID"),
+        BotCommand(command="send", description="Перевести BC через выбор игрока"),
         BotCommand(command="profile", description="Мой профиль"),
         BotCommand(command="bonus", description="Ежедневный бонус"),
         BotCommand(command="id", description="Мой клубный ID"),
@@ -1675,6 +1836,7 @@ def main() -> None:
     dp.callback_query.register(support_callback, F.data == "support")
     dp.callback_query.register(admin_reply_callback, F.data.startswith("reply:"))
     dp.callback_query.register(pick_user_callback, F.data.startswith("pick_user:"))
+    dp.callback_query.register(send_transfer_callback, F.data.startswith("send_user:") | F.data.startswith("send_mode:"))
     dp.callback_query.register(callback_router, F.data.in_({"open_admin", "balance", "profile", "games", "game_doors", "clans_help", "bonus_claim", "check_subscription", "game_quiz", "game_rps", "home", "roulette", "roulette_spin", "admin_users", "admin_credit_users", "admin_gift_users", "admin_stats", "star_shop", "star_terms_accept", "terms", "mines_start", "bc_shop", "game_slots", "game_chest", "game_race"}) | F.data.startswith("slot_spin") | F.data.startswith("chest_open:") | F.data.startswith("race_pick:") | F.data.startswith("race_start:") | F.data.startswith("quiz_answer:") | F.data.startswith("roulette_pick:") | F.data.startswith("mine:") | F.data.startswith("door:") | F.data.startswith("star_buy:") | F.data.startswith("bc_buy:") | F.data.startswith("rps_") | F.data.startswith("pick_user:") | F.data.startswith("credit_amount:") | F.data.startswith("gift_user:") | F.data.startswith("gift_pick:"))
     dp.message.register(successful_payment_handler, F.successful_payment)
     dp.pre_checkout_query.register(pre_checkout_handler)
