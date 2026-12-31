@@ -1689,26 +1689,10 @@ async def telegram_webhook(request: web.Request) -> web.Response:
         update = Update.model_validate(payload, context={"bot": bot})
         await dp.feed_update(bot, update)
     except Exception:
-        log.exception("Failed to process Telegram webhook update")
-        # Acknowledge failed updates to Telegram so the same broken update
-        # is not retried indefinitely. Tell the user that the action failed.
-        try:
-            callback_query = payload.get("callback_query") if isinstance(payload, dict) else None
-            if callback_query and callback_query.get("id"):
-                await bot.answer_callback_query(
-                    callback_query_id=callback_query["id"],
-                    text="Не удалось выполнить действие. Попробуй ещё раз.",
-                    show_alert=True,
-                )
-            else:
-                message = payload.get("message") or payload.get("edited_message") if isinstance(payload, dict) else None
-                chat = message.get("chat") if isinstance(message, dict) else None
-                chat_id = chat.get("id") if isinstance(chat, dict) else None
-                if chat_id:
-                    await bot.send_message(chat_id, "Не удалось обработать команду. Попробуй ещё раз.")
-        except Exception:
-            log.exception("Failed to notify user about webhook processing error")
-        return web.Response(text="ok")
+        log.exception("Failed to process Telegram webhook update; asking Telegram to retry")
+        # A 5xx response tells Telegram that processing failed. Returning 200
+        # here would silently discard the update and make the bot appear unresponsive.
+        return web.Response(status=503, text="temporary processing failure")
     return web.Response(text="ok")
 
 
@@ -1860,35 +1844,71 @@ async def health_handler(request: web.Request) -> web.Response:
     return web.json_response({"status": "ok", "service": "BRITISH CLUB"})
 
 
+async def initialize_database_with_retry(attempts: int = 8) -> None:
+    global pool
+    for attempt in range(1, attempts + 1):
+        try:
+            await init_db()
+            log.info("Database initialized")
+            return
+        except Exception:
+            log.exception("Database startup attempt %s/%s failed", attempt, attempts)
+            if pool is not None:
+                try:
+                    await pool.close()
+                except Exception:
+                    log.exception("Could not close failed database pool")
+                pool = None
+            if attempt == attempts:
+                raise
+            delay = min(2 ** (attempt - 1), 30)
+            log.warning("Retrying database startup in %s seconds", delay)
+            await asyncio.sleep(delay)
+
+
 async def on_startup(app: web.Application) -> None:
-    await init_db()
+    await initialize_database_with_retry()
     bot: Bot = app["bot"]
-    commands = [
-        BotCommand(command="start", description="Главное меню"),
-        BotCommand(command="help", description="Список команд"),
-        BotCommand(command="commands", description="Все команды клуба"),
-        BotCommand(command="balance", description="Мой баланс"),
-        BotCommand(command="transfer", description="Перевести BC: /transfer сумма ID"),
-        BotCommand(command="send", description="Перевести BC через выбор игрока"),
-        BotCommand(command="profile", description="Мой профиль"),
-        BotCommand(command="bonus", description="Ежедневный бонус"),
-        BotCommand(command="id", description="Мой клубный ID"),
-        BotCommand(command="clans", description="Список кланов"),
-        BotCommand(command="clan", description="Мой клан"),
-    ]
-    await bot.set_my_commands(commands, scope=BotCommandScopeDefault())
-    await bot.set_my_commands(commands, scope=BotCommandScopeAllGroupChats())
-    base_url = os.getenv("RENDER_EXTERNAL_URL", "").rstrip("/")
-    secret = WEBHOOK_SECRET
-    if not base_url or not secret:
-        raise RuntimeError("RENDER_EXTERNAL_URL or WEBHOOK_SECRET is missing")
-    await bot.set_webhook(
-        url=f"{base_url}/telegram/webhook",
-        secret_token=secret,
-        allowed_updates=app["dispatcher"].resolve_used_update_types(),
-        drop_pending_updates=False,
-    )
-    log.info("Telegram webhook configured")
+
+    async def configure_telegram() -> None:
+        commands = [
+            BotCommand(command="start", description="Главное меню"),
+            BotCommand(command="help", description="Список команд"),
+            BotCommand(command="commands", description="Все команды клуба"),
+            BotCommand(command="balance", description="Мой баланс"),
+            BotCommand(command="transfer", description="Перевести BC: /transfer сумма ID"),
+            BotCommand(command="send", description="Перевести BC через выбор игрока"),
+            BotCommand(command="profile", description="Мой профиль"),
+            BotCommand(command="bonus", description="Ежедневный бонус"),
+            BotCommand(command="id", description="Мой клубный ID"),
+            BotCommand(command="clans", description="Список кланов"),
+            BotCommand(command="clan", description="Мой клан"),
+        ]
+        await bot.set_my_commands(commands, scope=BotCommandScopeDefault())
+        await bot.set_my_commands(commands, scope=BotCommandScopeAllGroupChats())
+        base_url = os.getenv("RENDER_EXTERNAL_URL", "").rstrip("/")
+        if not base_url or not WEBHOOK_SECRET:
+            raise RuntimeError("RENDER_EXTERNAL_URL or WEBHOOK_SECRET is missing")
+        await bot.set_webhook(
+            url=f"{base_url}/telegram/webhook",
+            secret_token=WEBHOOK_SECRET,
+            allowed_updates=app["dispatcher"].resolve_used_update_types(),
+            drop_pending_updates=False,
+            max_connections=40,
+        )
+
+    for attempt in range(1, 9):
+        try:
+            await configure_telegram()
+            log.info("Telegram webhook configured")
+            return
+        except Exception:
+            log.exception("Telegram startup attempt %s/8 failed", attempt)
+            if attempt == 8:
+                raise
+            delay = min(2 ** (attempt - 1), 30)
+            log.warning("Retrying Telegram setup in %s seconds", delay)
+            await asyncio.sleep(delay)
 
 
 async def on_cleanup(app: web.Application) -> None:
